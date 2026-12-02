@@ -47,3 +47,14 @@ per package?"
 I also want to begin working on the website itself because that's going to be an important part of presenting the
 data. I'm going to go ahead and just use the conda-forge.org website itself as a style guide. It will also help if
 we ever want this project to be more closely integrated into it.
+
+## 2026-10-10
+
+Some notes about js-rattler that could be useful to address in the future or use for this project:
+
+- simpleSolve has no virtual-packages argument (js-rattler/crate/solve.rs builds the solver task without them).
+  - Nothing provides __glibc, __osx and similar, so every build that requires them is excluded. Solving __glibc directly fails with "No candidates were found".
+  - Normal solves still succeed but silently return old builds that predate those requirements: numpy on linux-64 resolved to 2.0.0, and `python=3.12 pandas` on osx-arm64 to python 3.12.2 and pandas 2.2.2.
+  - For "what's the latest version?" questions that's wrong, so it blocks real use.
+- It only works correctly today for emscripten-wasm32, which is what upstream tests.
+- Channels: conda.anaconda.org and prefix.dev allow browser access (CORS). repo.anaconda.com (defaults/pkgs/main) doesn't, so defaults-based environments would need a proxy.

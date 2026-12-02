@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -231,6 +232,48 @@ def test_fetch_activity_batch_missing_repo_alias_is_dropped_not_retried():
 
 
 # --- ActivityStore --------------------------------------------------------------------------
+
+
+def _rate_limited_handler(remaining: int, calls: list[str]):
+    """200-with-RATE_LIMITED GraphQL responses (no headers) until a reset is 'waited out'."""
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        calls.append(request.url.path)
+        if request.url.path == "/rate_limit":
+            reset = int(time.time()) + 1
+            return httpx2.Response(
+                200, json={"resources": {"graphql": {"remaining": remaining, "reset": reset}}}
+            )
+        if calls.count("/graphql") == 1:
+            return httpx2.Response(
+                200, json={"errors": [{"type": "RATE_LIMITED", "message": "API rate limit"}]}
+            )
+        return httpx2.Response(200, json={"data": {"ok": True}})
+
+    return handler
+
+
+def test_post_graphql_waits_for_quota_reset_without_spending_retries():
+    calls: list[str] = []
+
+    async def run():
+        async with _client(_rate_limited_handler(0, calls)) as client:
+            return await act._post_graphql(client, "q", {}, None, 0, Cooldown(), RatePacer(0))
+
+    assert asyncio.run(run()) == {"ok": True}
+    assert calls == ["/graphql", "/rate_limit", "/graphql"]
+
+
+def test_post_graphql_rate_limit_with_quota_left_uses_fallback_backoff(monkeypatch):
+    calls: list[str] = []
+    monkeypatch.setattr(act, "_GRAPHQL_RATE_LIMIT_FALLBACK_SECONDS", 0.01)
+
+    async def run():
+        async with _client(_rate_limited_handler(100, calls)) as client:
+            return await act._post_graphql(client, "q", {}, None, 1, Cooldown(), RatePacer(0))
+
+    assert asyncio.run(run()) == {"ok": True}
+    assert calls == ["/graphql", "/rate_limit", "/graphql"]
 
 
 def test_activity_store_should_fetch_never_seen():

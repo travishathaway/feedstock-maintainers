@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import json
 import random
+import time
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -38,6 +39,7 @@ import httpx2
 from .github import Cooldown, FetchError, RatePacer
 
 _GRAPHQL_URL = "https://api.github.com/graphql"
+_RATE_LIMIT_URL = "https://api.github.com/rate_limit"
 _OWNER = "conda-forge"
 
 # GitHub's own `__typename == "Bot"` check catches GitHub Apps, but conda-forge's automation
@@ -179,12 +181,21 @@ def parse_activity_page(alias_data: dict) -> ParsedActivityPage:
 # --- Async fetch loop, reusing github.py's Cooldown/RatePacer --------------------------------
 
 
-async def _apply_rate_limit_headers(response: httpx2.Response, cooldown: Cooldown) -> None:
+# GraphQL rate-limit errors usually arrive as HTTP 200 with no Retry-After or
+# X-RateLimit-* headers, so without a fallback the workers would retry within
+# milliseconds and burn through every attempt. GitHub advises waiting at least
+# a minute after a secondary rate limit.
+_GRAPHQL_RATE_LIMIT_FALLBACK_SECONDS = 60.0
+_GRAPHQL_RATE_LIMIT_FALLBACK_MAX_SECONDS = 600.0
+
+
+async def _apply_rate_limit_headers(response: httpx2.Response, cooldown: Cooldown) -> bool:
+    """Set the shared cooldown from rate-limit headers; True if any header applied."""
     retry_after = response.headers.get("retry-after")
     if retry_after is not None:
         try:
             await cooldown.set_from_retry_after(float(retry_after))
-            return
+            return True
         except ValueError:
             pass
 
@@ -193,8 +204,10 @@ async def _apply_rate_limit_headers(response: httpx2.Response, cooldown: Cooldow
     if remaining == "0" and reset is not None:
         try:
             await cooldown.set_from_reset_epoch(float(reset))
+            return True
         except ValueError:
             pass
+    return False
 
 
 def _body_snippet(response: httpx2.Response, limit: int = 500) -> str:
@@ -221,6 +234,73 @@ def _is_retryable_graphql_error(errors: Any) -> bool:
     return False
 
 
+def _is_rate_limited_graphql_error(errors: Any) -> bool:
+    """True if a GraphQL error is specifically a rate limit (vs. a timeout or resource limit)."""
+    return any(
+        isinstance(err, dict)
+        and (
+            str(err.get("type", "")).upper() == "RATE_LIMITED"
+            or "rate limit" in str(err.get("message", "")).lower()
+        )
+        for err in errors
+    )
+
+
+async def _lookup_graphql_reset(client: httpx2.AsyncClient, token: str | None) -> float | None:
+    """Reset epoch if the GraphQL quota is exhausted, via the free REST /rate_limit endpoint."""
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    try:
+        response = await client.get(_RATE_LIMIT_URL, headers=headers)
+        graphql = response.json()["resources"]["graphql"]
+        return float(graphql["reset"]) if int(graphql["remaining"]) <= 0 else None
+    except (httpx2.HTTPError, ValueError, KeyError, TypeError):
+        return None
+
+
+async def _back_off_rate_limited(
+    client: httpx2.AsyncClient,
+    token: str | None,
+    response: httpx2.Response,
+    cooldown: Cooldown,
+    attempt: int,
+) -> bool:
+    """Pause all workers after a rate-limit response; True if waiting for a quota reset.
+
+    Header-less rate limits (GraphQL reports them as HTTP 200) are often the primary hourly
+    quota being exhausted, so retrying with short backoff can never succeed: if /rate_limit
+    confirms the quota is spent, wait for the reset. Otherwise (secondary limit) fall back to
+    an exponential minute-scale pause.
+    """
+    if await _apply_rate_limit_headers(response, cooldown):
+        return False
+    reset = await _lookup_graphql_reset(client, token)
+    if reset is not None and reset > time.time():
+        await cooldown.set_from_reset_epoch(reset)
+        return True
+    await cooldown.set_from_retry_after(
+        min(
+            _GRAPHQL_RATE_LIMIT_FALLBACK_SECONDS * (2**attempt),
+            _GRAPHQL_RATE_LIMIT_FALLBACK_MAX_SECONDS,
+        )
+    )
+    return False
+
+
+async def _note_graphql_quota(data: dict[str, Any], cooldown: Cooldown) -> None:
+    """Remember the quota reset time and pause early if the next request would overrun it."""
+    rate_limit = data.get("rateLimit")
+    if not isinstance(rate_limit, dict):
+        return
+    try:
+        reset = datetime.fromisoformat(rate_limit["resetAt"]).timestamp()
+        remaining = int(rate_limit["remaining"])
+        cost = int(rate_limit.get("cost", 0))
+    except (KeyError, ValueError, TypeError):
+        return
+    if remaining <= 2 * cost:
+        await cooldown.set_from_reset_epoch(reset)
+
+
 async def _post_graphql(
     client: httpx2.AsyncClient,
     query: str,
@@ -235,7 +315,9 @@ async def _post_graphql(
         headers["Authorization"] = f"Bearer {token}"
 
     last_exc: Exception | None = None
-    for attempt in range(retries + 1):
+    attempt = 0
+    while attempt <= retries:
+        free_retry = False  # waiting out a known quota reset doesn't consume an attempt
         await cooldown.wait()
         await pacer.acquire()
         try:
@@ -258,14 +340,22 @@ async def _post_graphql(
                 else:
                     errors = payload.get("errors") if isinstance(payload, dict) else None
                     if isinstance(payload, dict) and payload.get("data"):
+                        await _note_graphql_quota(payload["data"], cooldown)
                         return payload["data"]
                     if _is_retryable_graphql_error(errors):
-                        await _apply_rate_limit_headers(response, cooldown)
+                        if _is_rate_limited_graphql_error(errors):
+                            free_retry = await _back_off_rate_limited(
+                                client, token, response, cooldown, attempt
+                            )
+                        else:
+                            await _apply_rate_limit_headers(response, cooldown)
                         last_exc = FetchError(f"GraphQL errors (transient): {errors}")
                     else:
                         raise FetchError(f"GraphQL errors: {errors or _body_snippet(response)}")
             elif response.status_code in (403, 429):
-                await _apply_rate_limit_headers(response, cooldown)
+                free_retry = await _back_off_rate_limited(
+                    client, token, response, cooldown, attempt
+                )
                 last_exc = FetchError(
                     f"HTTP {response.status_code} for {_GRAPHQL_URL}: {_body_snippet(response)}"
                 )
@@ -278,9 +368,12 @@ async def _post_graphql(
                     f"HTTP {response.status_code} for {_GRAPHQL_URL}: {_body_snippet(response)}"
                 )
 
+        if free_retry:
+            continue
         if attempt < retries:
             base = 0.5 * (2**attempt)
             await asyncio.sleep(base + random.uniform(0, base * 0.5))  # noqa: S311
+        attempt += 1
 
     raise FetchError(str(last_exc) if last_exc else f"failed to fetch {_GRAPHQL_URL}")
 
