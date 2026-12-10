@@ -239,6 +239,17 @@ jobs:
             --transitive-dependencies-file transitive-dependencies.json \
             --output feedstock-health.json
 
+      - name: Snapshot open pull requests
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # A full org-wide sweep (~1k small search requests), replaced wholesale every run so
+          # merged/closed PRs drop out. A failed sweep must not fail the whole update: the
+          # previous snapshot (from the archive) is kept and only goes a little stale.
+          pixi run fsm fetch open-prs --output open-prs.json \
+            || echo "::warning::open PR sweep failed; keeping the previous open-prs.json"
+          [ -f open-prs.json ] || echo '{}' > open-prs.json
+
       - name: Update maintainer + feedstock count history (monthly)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -278,7 +289,8 @@ jobs:
             feedstock-activity-raw.json \
             feedstock-activity.json \
             feedstock-health-signals-raw.json \
-            feedstock-health.json
+            feedstock-health.json \
+            open-prs.json
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

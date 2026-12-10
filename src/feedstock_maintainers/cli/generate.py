@@ -27,12 +27,14 @@ from ..maintainer_history import append_current_point
 from ..recipe import ParseError, parse_recipe
 from ..repodata import RepodataFetchError
 from ..site_data import (
+    build_feedstock_priority,
     build_maintainer_profiles,
     build_package_list_row,
     build_package_profiles,
     build_search_index,
     compute_maintainer_overview,
     compute_package_overview,
+    normalize_package_downloads,
 )
 from ..teams import listed_maintainer_counts
 from ._shared import (
@@ -1162,6 +1164,15 @@ def generate_feedstock_health(
     "error) if it doesn't exist yet.",
 )
 @click.option(
+    "--open-prs-file",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=Path("open-prs.json"),
+    show_default=True,
+    help="Path to the open pull request snapshot (as produced by `fetch open-prs`). Skipped with "
+    "a warning (not an error) if it doesn't exist yet -- maintainer profiles then have "
+    "open_prs: null.",
+)
+@click.option(
     "--output-dir",
     "-o",
     type=click.Path(path_type=Path, file_okay=False),
@@ -1187,6 +1198,7 @@ def generate_site_data(
     maintainer_history_file: Path,
     feedstock_count_history_file: Path,
     maintainer_countries_file: Path,
+    open_prs_file: Path,
     output_dir: Path,
 ) -> None:
     """Build small, page-ready JSON payloads for the statistics/profile pages.
@@ -1232,6 +1244,10 @@ def generate_site_data(
     listed_counts_data = _load_json_if_exists(
         listed_counts_file, console, "team members will not be counted"
     )
+    open_prs_data = _load_json_if_exists(
+        open_prs_file, console, "maintainer profiles will have open_prs: null"
+    )
+    open_prs_by_feedstock = open_prs_data.get("feedstocks") if open_prs_data else None
 
     generated_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -1264,9 +1280,20 @@ def generate_site_data(
     console.print(f"Writing {len(maintainer_info_data)} maintainer profile(s)...")
     maintainer_logins = []
     feedstock_counts: dict[str, int] = {}
+    priority = build_feedstock_priority(
+        package_names_data,
+        normalize_package_downloads(package_downloads_data),
+        {record["name"]: record for record in transitive_dependencies_data},
+    )
     for login, profile in build_maintainer_profiles(
-        maintainers_data, maintainer_info_data, maintainer_graph_data, package_names_data
+        maintainers_data,
+        maintainer_info_data,
+        maintainer_graph_data,
+        package_names_data,
+        open_prs_by_feedstock,
+        priority,
     ):
+        profile["open_prs_fetched_at"] = open_prs_data.get("fetched_at")
         maintainer_logins.append(login)
         feedstock_counts[login] = profile.get("feedstock_count", 0)
         _write_json_fast(maintainers_dir / f"{login}.json", profile)

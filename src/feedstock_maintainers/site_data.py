@@ -33,6 +33,10 @@ the already-parsed contents of the root `*.json` artifacts:
     streamed directly from its conda-forge archive via py-rattler. Optional -- a package missing
     from it, or present with `status` other than `"found"`, just means its profile's `about` field
     is `None`, not an error.
+  - `open-prs.json` (as produced by `fetch open-prs`, see `open_prs.py`): {"fetched_at": ISO,
+    "feedstocks": {feedstock: [{number, title, author, author_is_bot, kind, created_at,
+    updated_at, ci_status}, ...]}} -- a snapshot of every open feedstock PR. Optional -- without
+    it every maintainer profile's `open_prs` is `None` ("not collected"), distinct from `[]`.
 
 Design decisions worth calling out (kept consistent across every output so the same number never
 looks different on two pages):
@@ -66,7 +70,7 @@ import re
 import statistics
 import urllib.parse
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 _TOP_MAINTAINERS_LIMIT = 10
@@ -474,14 +478,78 @@ def build_maintainer_feedstocks_index(
     return {login: sorted(feedstocks) for login, feedstocks in by_login.items()}
 
 
+def build_feedstock_priority(
+    package_names: dict[str, list[str]],
+    normalized_package_downloads: dict[str, dict[str, int]],
+    transitive_by_name: dict[str, dict],
+) -> Callable[[str], dict[str, Any]]:
+    """Return a memoized `feedstock -> {"downloads_last_month", "dependent_feedstock_count"}`
+    lookup, used to help a maintainer prioritise among their open PRs.
+
+    A feedstock can build several packages (see `feedstocks_by_package_name`): downloads are
+    summed across them, while dependents take the largest single package's
+    `transitive_dependents` -- summing would count a feedstock depending on two of its outputs
+    twice. `dependent_feedstock_count` is `None` when no output appears in the dependency graph,
+    matching package profiles' field of the same name.
+    """
+    cache: dict[str, dict[str, Any]] = {}
+
+    def lookup(feedstock: str) -> dict[str, Any]:
+        if feedstock not in cache:
+            names = [
+                name
+                for name in package_names.get(feedstock) or [feedstock]
+                if not is_ignored_package(name)
+            ]
+            downloads = sum(
+                latest_month_downloads(lookup_package_downloads(normalized_package_downloads, n))[1]
+                for n in names
+            )
+            dependents = [
+                transitive_by_name[n]["transitive_dependents"]
+                for n in names
+                if n in transitive_by_name
+            ]
+            cache[feedstock] = {
+                "downloads_last_month": downloads,
+                "dependent_feedstock_count": max(dependents) if dependents else None,
+            }
+        return cache[feedstock]
+
+    return lookup
+
+
+def open_prs_for_feedstocks(
+    feedstocks: Iterable[str],
+    open_prs_by_feedstock: dict[str, list[dict]],
+    priority: Callable[[str], dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Flatten the open PRs on `feedstocks` into profile rows (each PR record plus its
+    `feedstock` and that feedstock's `priority` stats), most recently updated first."""
+    rows = [
+        {"feedstock": feedstock, **pr, **priority(feedstock)}
+        for feedstock in feedstocks
+        for pr in open_prs_by_feedstock.get(feedstock, [])
+    ]
+    rows.sort(key=lambda row: (row.get("updated_at") or "", row["feedstock"], row["number"]))
+    rows.reverse()
+    return rows
+
+
 def build_maintainer_profile(
     login: str,
     maintainer_info: dict[str, dict],
     maintained_feedstocks: dict[str, list[str]],
     package_names: dict[str, list[str]],
     maintainer_graph_adjacency: dict[str, list[tuple[str, int]]],
+    open_prs_by_feedstock: dict[str, list[dict]] | None = None,
+    priority: Callable[[str], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Build one `maintainers/<login>.json` payload. `login` must be a key of `maintainer_info`."""
+    """Build one `maintainers/<login>.json` payload. `login` must be a key of `maintainer_info`.
+
+    `open_prs_by_feedstock` is the `"feedstocks"` sub-object of `open-prs.json`; when it is
+    `None` (no snapshot available) the profile's `open_prs` is `None` too, distinct from `[]`
+    (snapshot taken, nothing open). `priority` is a `build_feedstock_priority` lookup."""
     info = maintainer_info[login]
     feedstocks = maintained_feedstocks.get(login, [])
 
@@ -522,7 +590,16 @@ def build_maintainer_profile(
         "co_maintainers": co_maintainers,
         "most_shared_with": most_shared_with,
         "ego_network": ego_network,
+        "open_prs": (
+            open_prs_for_feedstocks(feedstocks, open_prs_by_feedstock, priority or _no_priority)
+            if open_prs_by_feedstock is not None
+            else None
+        ),
     }
+
+
+def _no_priority(_feedstock: str) -> dict[str, Any]:
+    return {"downloads_last_month": 0, "dependent_feedstock_count": None}
 
 
 def build_maintainer_profiles(
@@ -530,9 +607,12 @@ def build_maintainer_profiles(
     maintainer_info: dict[str, dict],
     maintainer_graph: dict,
     package_names: dict[str, list[str]],
+    open_prs_by_feedstock: dict[str, list[dict]] | None = None,
+    priority: Callable[[str], dict[str, Any]] | None = None,
 ) -> Iterator[tuple[str, dict[str, Any]]]:
     """Yield `(login, profile)` for every login in `maintainer_info` (sorted), the authoritative
     "has a profile" set -- i.e. exactly the logins `maintainers/index.json` should list.
+    See `build_maintainer_profile` for `open_prs_by_feedstock`/`priority`.
     """
     maintained_feedstocks = build_maintainer_feedstocks_index(maintainers)
     adjacency = _maintainer_graph_adjacency(maintainer_graph)
@@ -540,7 +620,13 @@ def build_maintainer_profiles(
         yield (
             login,
             build_maintainer_profile(
-                login, maintainer_info, maintained_feedstocks, package_names, adjacency
+                login,
+                maintainer_info,
+                maintained_feedstocks,
+                package_names,
+                adjacency,
+                open_prs_by_feedstock,
+                priority,
             ),
         )
 
