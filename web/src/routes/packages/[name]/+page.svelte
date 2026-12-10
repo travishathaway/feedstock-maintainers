@@ -16,7 +16,7 @@
 		listAvailableVersions,
 		type PlatformOption
 	} from '$lib/dependency-tree';
-	import { loadPackageProfile, type PackageProfile } from '$lib/site-data';
+	import { loadPackageProfile, teamKey, type PackageProfile } from '$lib/site-data';
 	import { formatNumber, spdxLicenseUrl } from '$lib/format';
 	import type { PageProps } from './$types';
 
@@ -173,7 +173,12 @@
 					<td class="text-end">
 						<div class="fw-semibold fs-4">{formatNumber(profile.maintainer_count)}</div>
 						{#if profile.teams.length > 0}
-							<div class="small text-secondary">managed by {profile.teams.join(', ')}</div>
+							<div class="small text-secondary">managed by {#each profile.teams as handle, i (handle)}{@const key = teamKey(handle)}{#if i > 0}, {/if}{#if key}<a
+								href={resolve('/teams/[org]/[team]', {
+									org: key.split('/')[0],
+									team: key.split('/')[1]
+								})}>{handle}</a
+							>{:else}{handle}{/if}{/each}</div>
 						{/if}
 						{#if profile.active_maintainer_count !== null}
 							<div class="small text-secondary">
@@ -219,7 +224,12 @@
 					Maintainers
 					{#if profile.teams.length > 0}
 						<br /><span class="text-body-secondary small"
-							>managed by {profile.teams.join(', ')}</span
+							>managed by {#each profile.teams as handle, i (handle)}{@const key = teamKey(handle)}{#if i > 0}, {/if}{#if key}<a
+								href={resolve('/teams/[org]/[team]', {
+									org: key.split('/')[0],
+									team: key.split('/')[1]
+								})}>{handle}</a
+							>{:else}{handle}{/if}{/each}</span
 						>
 					{/if}
 					{#if profile.active_maintainer_count !== null}

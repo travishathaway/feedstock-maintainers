@@ -60,9 +60,18 @@
 		query = '';
 		if (result.kind === 'maintainer') {
 			void goto(resolve('/maintainers/[login]', { login: encodeURIComponent(result.login) }));
+		} else if (result.kind === 'team') {
+			const [org, team] = result.key.split('/');
+			void goto(resolve('/teams/[org]/[team]', { org, team }));
 		} else {
 			void goto(resolve('/packages/[name]', { name: encodeURIComponent(result.name) }));
 		}
+	}
+
+	function resultKey(result: SearchResult): string {
+		if (result.kind === 'maintainer') return `maintainer:${result.login}`;
+		if (result.kind === 'team') return `team:${result.key}`;
+		return `package:${result.name}`;
 	}
 
 	function onInput() {
@@ -154,7 +163,7 @@
 		class:floating
 		role="listbox"
 	>
-		{#each results as result, i (result.kind + ':' + (result.kind === 'maintainer' ? result.login : result.name))}
+		{#each results as result, i (resultKey(result))}
 			<!-- Keyboard handling lives on the combobox input (aria-activedescendant pattern). -->
 			<!-- svelte-ignore a11y_click_events_have_key_events -->
 			<li
@@ -176,6 +185,10 @@
 					<span class="ms-auto text-secondary small flex-shrink-0">
 						<i class="bi bi-person-fill"></i> Maintainer
 					</span>
+				{:else if result.kind === 'team'}
+					<i class="bi bi-people-fill fs-5 text-secondary flex-shrink-0 text-center" style="width: 28px;"></i>
+					<span class="fw-semibold text-truncate">@{result.handle}</span>
+					<span class="ms-auto text-secondary small flex-shrink-0">Team</span>
 				{:else}
 					<i class="bi bi-box-seam fs-5 text-secondary flex-shrink-0 text-center" style="width: 28px;"></i>
 					<span class="fw-semibold text-truncate">{result.name}</span>

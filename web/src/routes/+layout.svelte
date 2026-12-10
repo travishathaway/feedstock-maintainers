@@ -21,6 +21,10 @@
 		page.url.pathname === resolve('/') ||
 			page.url.pathname.startsWith(`${resolve('/maintainers')}/`)
 	);
+	const isTeamsActive = $derived(
+		page.url.pathname === resolve('/teams') ||
+			page.url.pathname.startsWith(`${resolve('/teams')}/`)
+	);
 	const isPackagesActive = $derived(
 		page.url.pathname === resolve('/packages') ||
 			page.url.pathname.startsWith(`${resolve('/packages')}/`)
@@ -56,6 +60,16 @@
 					href={resolve('/')}
 				>
 					Maintainers
+				</a>
+			</li>
+			<li class="nav-item">
+				<a
+					class="nav-link"
+					class:fw-semibold={isTeamsActive}
+					class:text-primary={isTeamsActive}
+					href={resolve('/teams')}
+				>
+					Teams
 				</a>
 			</li>
 			<li class="nav-item">

@@ -184,13 +184,16 @@ def build_search_index(
     feedstock_counts: dict[str, int],
     package_names: Iterable[str],
     package_downloads: dict[str, dict[str, int]],
+    team_feedstock_counts: dict[str, tuple[str, int]] | None = None,
 ) -> dict[str, Any]:
     """Build the site-wide search bar's `search-index.json` payload.
 
     `maintainers` is `[login, name, avatar_id]` rows (`name` is `""` when the profile has none,
     `avatar_id` is `None` when unknown) ordered by feedstock count, then login; `packages` is the
-    package names ordered by last month's downloads, then name. The ordering lets the client break
-    score ties by just taking the earlier entry.
+    package names ordered by last month's downloads, then name; `teams` is `[key, handle]` rows
+    (`team_feedstock_counts` maps team key -> (display handle, feedstock count)) ordered by
+    feedstock count, then key. The ordering lets the client break score ties by just taking the
+    earlier entry.
     """
     maintainers = [
         [login, info.get("name") or "", _avatar_id(info.get("avatar_url"))]
@@ -206,7 +209,13 @@ def build_search_index(
             name,
         ),
     )
-    return {"maintainers": maintainers, "packages": packages}
+    teams = [
+        [key, handle]
+        for key, (handle, _count) in sorted(
+            (team_feedstock_counts or {}).items(), key=lambda item: (-item[1][1], item[0])
+        )
+    ]
+    return {"maintainers": maintainers, "packages": packages, "teams": teams}
 
 
 def compute_maintainer_overview(
@@ -625,6 +634,128 @@ def build_maintainer_profiles(
                 maintained_feedstocks,
                 package_names,
                 adjacency,
+                open_prs_by_feedstock,
+                priority,
+            ),
+        )
+
+
+# A team handle as GitHub spells it: `org/team-slug`. Recipes occasionally list something that only
+# looks like one (a profile URL, a typo with two slashes); those get no team page.
+_TEAM_HANDLE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def is_valid_team_handle(login: str) -> bool:
+    """`login` is a well-formed `org/team` handle that gets a team page (see `team_key`)."""
+    return bool(_TEAM_HANDLE_RE.match(login))
+
+
+def team_key(handle: str) -> str:
+    """The page key for a team handle. GitHub team slugs are case-insensitive, so recipes listing
+    `conda-forge/Core` and `conda-forge/core` mean the same team and share one page."""
+    return handle.lower()
+
+
+def build_team_profile(
+    key: str,
+    handles: Counter[str],
+    feedstocks: list[str],
+    maintainers: dict[str, list[str]],
+    maintainer_info: dict[str, dict],
+    package_names: dict[str, list[str]],
+    open_prs_by_feedstock: dict[str, list[dict]] | None = None,
+    priority: Callable[[str], dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Build one `teams/<org>/<team>.json` payload: the team-page counterpart of
+    `build_maintainer_profile`, built only from public recipe data.
+
+    `handles` counts each spelling of the handle across recipes; the most common one is shown.
+    `co_maintainers` are the *individuals* listed alongside the team on its feedstocks, ranked by
+    how many they share -- never the team's members (PRIVACY: membership is never published, see
+    `teams.py`). Other teams listed alongside it are left out. `open_prs`/`priority` behave as in
+    `build_maintainer_profile`.
+    """
+    handle = max(handles.items(), key=lambda pair: (pair[1], pair[0]))[0]
+    org, team = key.split("/", 1)
+
+    packages: set[str] = set()
+    shared: Counter[str] = Counter()
+    for feedstock in feedstocks:
+        effective_names = package_names.get(feedstock) or [feedstock]
+        packages.update(name for name in effective_names if not is_ignored_package(name))
+        shared.update({login for login in maintainers[feedstock] if not is_team_handle(login)})
+
+    ranked = sorted(shared.items(), key=lambda pair: (-pair[1], pair[0]))
+    co_maintainers = [
+        {
+            "login": login,
+            "name": _display_name(login, maintainer_info),
+            "shared_feedstocks": count,
+        }
+        for login, count in ranked[:_CO_MAINTAINERS_LIMIT]
+    ]
+    most_shared_with = (
+        {"login": ranked[0][0], "shared_feedstocks": ranked[0][1]} if ranked else None
+    )
+
+    return {
+        "handle": handle,
+        "org": org,
+        "team": team,
+        "html_url": f"https://github.com/orgs/{org}/teams/{team}",
+        "feedstock_count": len(feedstocks),
+        "packages": sorted(packages),
+        "co_maintainer_count": len(ranked),
+        "co_maintainers": co_maintainers,
+        "most_shared_with": most_shared_with,
+        "open_prs": (
+            open_prs_for_feedstocks(feedstocks, open_prs_by_feedstock, priority or _no_priority)
+            if open_prs_by_feedstock is not None
+            else None
+        ),
+    }
+
+
+def build_team_list_row(key: str, profile: dict[str, Any]) -> dict[str, Any]:
+    """One compact row of `teams/list.json`, for the teams index page. `open_pr_count` is `None`
+    when no open PR snapshot was available (see `build_team_profile`), not zero."""
+    open_prs = profile.get("open_prs")
+    return {
+        "key": key,
+        "handle": profile["handle"],
+        "feedstock_count": profile["feedstock_count"],
+        "co_maintainer_count": profile["co_maintainer_count"],
+        "open_pr_count": len(open_prs) if open_prs is not None else None,
+    }
+
+
+def build_team_profiles(
+    maintainers: dict[str, list[str]],
+    maintainer_info: dict[str, dict],
+    package_names: dict[str, list[str]],
+    open_prs_by_feedstock: dict[str, list[dict]] | None = None,
+    priority: Callable[[str], dict[str, Any]] | None = None,
+) -> Iterator[tuple[str, dict[str, Any]]]:
+    """Yield `(team_key, profile)` for every well-formed team handle in `maintainers.json`, sorted
+    by key -- exactly the keys `teams/index.json` should list."""
+    handles: dict[str, Counter[str]] = defaultdict(Counter)
+    feedstocks_by_key: dict[str, set[str]] = defaultdict(set)
+    for feedstock, logins in maintainers.items():
+        for login in logins:
+            if is_valid_team_handle(login):
+                key = team_key(login)
+                handles[key][login] += 1
+                feedstocks_by_key[key].add(feedstock)
+    for key in sorted(handles):
+        yield (
+            key,
+            build_team_profile(
+                key,
+                handles[key],
+                sorted(feedstocks_by_key[key]),
+                maintainers,
+                maintainer_info,
+                package_names,
                 open_prs_by_feedstock,
                 priority,
             ),

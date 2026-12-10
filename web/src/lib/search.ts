@@ -12,7 +12,14 @@ export interface PackageResult {
 	name: string;
 }
 
-export type SearchResult = MaintainerResult | PackageResult;
+export interface TeamResult {
+	kind: 'team';
+	/** Lower-cased `org/team` page key. */
+	key: string;
+	handle: string;
+}
+
+export type SearchResult = MaintainerResult | TeamResult | PackageResult;
 
 const SEPARATORS = /[\s\-_.]+/;
 
@@ -53,7 +60,8 @@ function topMatches<T>(
 	return scored.slice(0, limit).map((s) => s.item);
 }
 
-/** Up to `limit` results per kind: maintainers (by login or display name) then packages. */
+/** Up to `limit` results per kind: maintainers (by login or display name), teams (by handle or
+ *  just the team part, e.g. "r" for conda-forge/r), then packages. */
 export function search(index: SearchIndex, rawQuery: string, limit = 5): SearchResult[] {
 	const query = rawQuery.trim().toLowerCase();
 	if (!query) return [];
@@ -70,8 +78,13 @@ export function search(index: SearchIndex, rawQuery: string, limit = 5): SearchR
 			avatarUrl: avatarUrlFromId(avatarId)
 		})
 	);
+	const teams = topMatches(
+		index.teams ?? [],
+		([key, handle]) => best(scoreText(handle, query), scoreText(key.split('/')[1], query)),
+		limit
+	).map(([key, handle]): TeamResult => ({ kind: 'team', key, handle }));
 	const packages = topMatches(index.packages, (name) => scoreText(name, query), limit).map(
 		(name): PackageResult => ({ kind: 'package', name })
 	);
-	return [...maintainers, ...packages];
+	return [...maintainers, ...teams, ...packages];
 }

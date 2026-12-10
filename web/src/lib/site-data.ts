@@ -70,6 +70,30 @@ export interface EgoNetwork {
 	edges: EgoNetworkEdge[];
 }
 
+/** What the shared stat cards and chip lists (`ProfileOverview`) need from a person or team. */
+export interface ProfileSummary {
+	feedstock_count: number;
+	packages: string[];
+	co_maintainer_count: number;
+	co_maintainers: CoMaintainer[];
+	most_shared_with: { login: string; shared_feedstocks: number } | null;
+}
+
+/** A team handle listed in recipes (e.g. `conda-forge/r`). Only public recipe data: the team's
+ *  members are never published. */
+export interface TeamProfile extends ProfileSummary {
+	/** The handle as recipes most often spell it, e.g. `NCAR/geocat`. */
+	handle: string;
+	/** Lower-cased: the page key is `${org}/${team}`. */
+	org: string;
+	team: string;
+	html_url: string;
+	/** Individuals listed alongside the team on its feedstocks -- not its members. */
+	co_maintainers: CoMaintainer[];
+	open_prs?: MaintainerOpenPr[] | null;
+	open_prs_fetched_at?: string | null;
+}
+
 export interface MaintainerProfile {
 	login: string;
 	name: string;
@@ -272,6 +296,37 @@ export function loadMaintainerProfile(login: string): Promise<MaintainerProfile>
 	return loadJson(`maintainers/${encodeURIComponent(login)}.json`);
 }
 
+export interface TeamListRow {
+	/** Lower-cased `org/team` page key. */
+	key: string;
+	handle: string;
+	feedstock_count: number;
+	co_maintainer_count: number;
+	/** null when no open PR snapshot has been collected yet (distinct from 0). */
+	open_pr_count: number | null;
+}
+
+export interface TeamList {
+	generated_at: string;
+	teams: TeamListRow[];
+}
+
+export function loadTeamList(): Promise<TeamList> {
+	return loadJson('teams/list.json');
+}
+
+/** `key` is the lower-cased `org/team` page key (see `teamKey`). */
+export function loadTeamProfile(key: string): Promise<TeamProfile> {
+	return loadJson(`teams/${key.split('/').map(encodeURIComponent).join('/')}.json`);
+}
+
+// Mirrors `site_data.is_valid_team_handle`/`team_key`: which handles get a team page, and its key.
+const TEAM_HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+export function teamKey(handle: string): string | null {
+	return TEAM_HANDLE_RE.test(handle) ? handle.toLowerCase() : null;
+}
+
 export function loadPackageProfile(name: string): Promise<PackageProfile> {
 	return loadJson(`packages/${encodeURIComponent(name)}.json`);
 }
@@ -283,7 +338,12 @@ export interface SearchIndex {
 	maintainers: SearchMaintainerRow[];
 	/** Package names, most downloaded last month first. */
 	packages: string[];
+	/** `[key, handle]` (key is the lower-cased page key), most feedstocks first. Optional so an
+	 *  index generated before team pages existed still loads. */
+	teams?: SearchTeamRow[];
 }
+
+export type SearchTeamRow = [string, string];
 
 let searchIndexPromise: Promise<SearchIndex> | null = null;
 

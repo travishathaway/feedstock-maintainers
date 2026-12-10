@@ -12,11 +12,14 @@ from feedstock_maintainers.site_data import (
     build_maintainer_profiles,
     build_package_profiles,
     build_search_index,
+    build_team_list_row,
+    build_team_profiles,
     compute_maintainer_overview,
     compute_package_overview,
     feedstocks_by_package_name,
     is_ignored_package,
     is_team_handle,
+    is_valid_team_handle,
     latest_month_downloads,
     lookup_package_downloads,
     normalize_package_downloads,
@@ -1116,3 +1119,83 @@ def test_maintainer_profile_open_prs_carry_priority_stats():
     row = profiles["alice"]["open_prs"][0]
     assert row["downloads_last_month"] == 9
     assert row["dependent_feedstock_count"] == 2
+
+
+# ── team profiles ────────────────────────────────────────────────────────────────────────────
+
+
+def test_is_valid_team_handle():
+    assert is_valid_team_handle("conda-forge/r")
+    assert is_valid_team_handle("NCAR/geocat")
+    assert is_valid_team_handle("conda-forge/gz-sim.v2")
+    assert not is_valid_team_handle("alice")
+    assert not is_valid_team_handle("https://github.com/someone")
+    assert not is_valid_team_handle("a/b/c")
+
+
+def test_team_profiles_merge_case_variants_and_skip_malformed_handles():
+    maintainers = {
+        "widget": ["conda-forge/core", "alice"],
+        "gadget": ["conda-forge/Core"],
+        "gizmo": ["conda-forge/core"],
+        "other": ["https://github.com/bob"],
+    }
+    profiles = dict(build_team_profiles(maintainers, {}, {}))
+
+    assert list(profiles) == ["conda-forge/core"]
+    core = profiles["conda-forge/core"]
+    assert core["handle"] == "conda-forge/core"  # most common spelling
+    assert (core["org"], core["team"]) == ("conda-forge", "core")
+    assert core["html_url"] == "https://github.com/orgs/conda-forge/teams/core"
+    assert core["feedstock_count"] == 3
+    assert core["packages"] == ["gadget", "gizmo", "widget"]
+
+
+def test_team_profile_co_maintainers_are_individuals_ranked_by_shared_feedstocks():
+    maintainers = {
+        "a": ["conda-forge/r", "alice", "bob", "conda-forge/cuda"],
+        "b": ["conda-forge/r", "alice"],
+        "c": ["conda-forge/r"],
+    }
+    maintainer_info = {"alice": _info("alice", "Alice Example")}
+    profiles = dict(build_team_profiles(maintainers, maintainer_info, {}))
+    r = profiles["conda-forge/r"]
+
+    # Individuals only: the other team on feedstock "a" is not a co-maintainer.
+    assert r["co_maintainers"] == [
+        {"login": "alice", "name": "Alice Example", "shared_feedstocks": 2},
+        {"login": "bob", "name": None, "shared_feedstocks": 1},  # no profile page
+    ]
+    assert r["co_maintainer_count"] == 2
+    assert r["most_shared_with"] == {"login": "alice", "shared_feedstocks": 2}
+
+
+def test_team_profile_open_prs():
+    maintainers = {"a": ["conda-forge/r"], "b": ["alice"]}
+    open_prs = {"a": [_pr(1)], "b": [_pr(2)]}
+
+    assert dict(build_team_profiles(maintainers, {}, {}))["conda-forge/r"]["open_prs"] is None
+    rows = dict(build_team_profiles(maintainers, {}, {}, open_prs))["conda-forge/r"]["open_prs"]
+    assert [(row["feedstock"], row["number"]) for row in rows] == [("a", 1)]
+
+
+def test_search_index_lists_teams_by_feedstock_count():
+    index = build_search_index(
+        {}, {}, [], {}, {"conda-forge/go": ("conda-forge/go", 2), "ncar/geocat": ("NCAR/geocat", 5)}
+    )
+    assert index["teams"] == [["ncar/geocat", "NCAR/geocat"], ["conda-forge/go", "conda-forge/go"]]
+
+
+def test_team_list_row_counts_open_prs_and_keeps_none_without_snapshot():
+    maintainers = {"a": ["NCAR/geocat", "alice"], "b": ["NCAR/geocat"]}
+    with_prs = dict(build_team_profiles(maintainers, {}, {}, {"a": [_pr(1), _pr(2)]}))
+    without = dict(build_team_profiles(maintainers, {}, {}))
+
+    assert build_team_list_row("ncar/geocat", with_prs["ncar/geocat"]) == {
+        "key": "ncar/geocat",
+        "handle": "NCAR/geocat",
+        "feedstock_count": 2,
+        "co_maintainer_count": 1,
+        "open_pr_count": 2,
+    }
+    assert build_team_list_row("ncar/geocat", without["ncar/geocat"])["open_pr_count"] is None

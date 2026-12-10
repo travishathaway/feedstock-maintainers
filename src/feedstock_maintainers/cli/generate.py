@@ -32,6 +32,8 @@ from ..site_data import (
     build_package_list_row,
     build_package_profiles,
     build_search_index,
+    build_team_list_row,
+    build_team_profiles,
     compute_maintainer_overview,
     compute_package_overview,
     normalize_package_downloads,
@@ -1208,7 +1210,9 @@ def generate_site_data(
     writes:
     --output-dir/maintainer-overview.json, --output-dir/package-overview.json,
     --output-dir/maintainers/index.json plus one --output-dir/maintainers/<login>.json per
-    maintainer with a GitHub profile, and --output-dir/packages/index.json plus one
+    maintainer with a GitHub profile, --output-dir/teams/index.json and list.json plus one
+    --output-dir/teams/<org>/<team>.json per team handle listed in a recipe (never its members),
+    and --output-dir/packages/index.json plus one
     --output-dir/packages/<name>.json per package (each carrying a link to its feedstock(s) on
     GitHub, plus --license-file's declared license when known). Also copies
     --maintainer-history-file, --feedstock-count-history-file, and --maintainer-countries-file
@@ -1299,6 +1303,32 @@ def generate_site_data(
         _write_json_fast(maintainers_dir / f"{login}.json", profile)
     _atomic_write(maintainers_dir / "index.json", sorted(maintainer_logins))
 
+    # Team pages, from the public team handles in recipes. Never their members (see teams.py).
+    teams_dir = output_dir / "teams"
+    team_keys = []
+    team_list_rows = []
+    team_feedstock_counts: dict[str, tuple[str, int]] = {}
+    for key, profile in build_team_profiles(
+        maintainers_data,
+        maintainer_info_data,
+        package_names_data,
+        open_prs_by_feedstock,
+        priority,
+    ):
+        profile["open_prs_fetched_at"] = open_prs_data.get("fetched_at")
+        team_keys.append(key)
+        team_list_rows.append(build_team_list_row(key, profile))
+        team_feedstock_counts[key] = (profile["handle"], profile["feedstock_count"])
+        (teams_dir / profile["org"]).mkdir(parents=True, exist_ok=True)
+        _write_json_fast(teams_dir / f"{key}.json", profile)
+    teams_dir.mkdir(parents=True, exist_ok=True)
+    _atomic_write(teams_dir / "index.json", team_keys)
+    _write_json_fast(
+        teams_dir / "list.json",
+        {"generated_at": generated_at, "teams": team_list_rows},
+    )
+    console.print(f"Wrote {len(team_keys)} team profile(s).")
+
     console.print(f"Writing {len(package_maintainers_data)} package profile(s)...")
     package_names_list = []
     package_list_rows = []
@@ -1339,6 +1369,7 @@ def generate_site_data(
             feedstock_counts,
             package_names_list,
             package_downloads_data,
+            team_feedstock_counts,
         ),
     )
 
@@ -1350,5 +1381,6 @@ def generate_site_data(
 
     console.print(
         f"[green]Done.[/] Site data written to {output_dir} "
-        f"({len(maintainer_logins)} maintainers, {len(package_names_list)} packages)"
+        f"({len(maintainer_logins)} maintainers, {len(team_keys)} teams, "
+        f"{len(package_names_list)} packages)"
     )
