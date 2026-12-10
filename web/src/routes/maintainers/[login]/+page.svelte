@@ -125,7 +125,7 @@
 						{#each (showAllPackages ? profile.packages : profile.packages.slice(0, VISIBLE_PACKAGE_COUNT)) as pkg (pkg)}
 							<a
 								href={resolve('/packages/[name]', { name: encodeURIComponent(pkg) })}
-								class="btn btn-success btn-sm rounded-pill text-decoration-none">{pkg}</a
+								class="badge rounded-pill text-bg-success text-decoration-none fs-6 fw-normal">{pkg}</a
 							>
 						{/each}
 					</div>
@@ -152,13 +152,13 @@
 							{#if co.name}
 								<a
 									href={resolve('/maintainers/[login]', { login: encodeURIComponent(co.login) })}
-									class="btn btn-primary btn-sm rounded-pill text-decoration-none"
+									class="badge rounded-pill text-bg-primary text-decoration-none fs-6 fw-normal"
 								>
 									@{co.login}
 									<span>· {formatNumber(co.shared_feedstocks)}</span>
 								</a>
 							{:else}
-								<span class="btn btn-outline-secondary btn-sm rounded-pill disabled">
+								<span class="badge rounded-pill text-bg-secondary fs-6 fw-normal">
 									@{co.login}
 									<span class="text-body-secondary">· {formatNumber(co.shared_feedstocks)}</span>
 								</span>

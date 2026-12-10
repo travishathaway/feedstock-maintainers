@@ -392,7 +392,7 @@
 						{#each profile.notable_dependents as dep (dep)}
 							<a
 								href={resolve('/packages/[name]', { name: encodeURIComponent(dep) })}
-								class="btn btn-success btn-sm rounded-pill text-decoration-none">{dep}</a
+								class="badge rounded-pill text-bg-success text-decoration-none fs-6 fw-normal">{dep}</a
 							>
 						{/each}
 						{#if profile.notable_dependents.length === 0}
