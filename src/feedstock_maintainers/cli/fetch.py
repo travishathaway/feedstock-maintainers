@@ -23,7 +23,7 @@ from rich.progress import (
     TransferSpeedColumn,
 )
 
-from .. import activity, health_signals, teams
+from .. import activity, health_signals, open_prs, teams
 from .. import feedstock_count_history as fch
 from ..cache import RecipeCache
 from ..github import (
@@ -1370,6 +1370,112 @@ def fetch_feedstock_health_signals(
         )
 
     console.print(f"[green]Done.[/] Health signals for {len(todo)} feedstocks written to {output}")
+
+
+@fetch.command("open-prs")
+@click.option(
+    "--output",
+    "-o",
+    type=click.Path(path_type=Path, dir_okay=False),
+    default=Path("open-prs.json"),
+    show_default=True,
+    help="Path to write the open pull request snapshot to (replaced, not merged).",
+)
+@click.option(
+    "--retries",
+    type=int,
+    default=4,
+    show_default=True,
+    help="Retries for transient errors (403/429/5xx/network) per request.",
+)
+@click.option(
+    "--timeout",
+    type=float,
+    default=60.0,
+    show_default=True,
+    help="Per-request timeout in seconds.",
+)
+@click.option(
+    "--max-in-flight",
+    type=int,
+    default=3,
+    show_default=True,
+    help="Most search requests in flight at once. Concurrency, more than raw request rate, is "
+    "what trips GitHub's secondary rate limits on search.",
+)
+@click.option(
+    "--token",
+    envvar="GITHUB_TOKEN",
+    default=None,
+    help="GitHub token. Required -- GraphQL has no anonymous access. Prefer setting the "
+    "GITHUB_TOKEN environment variable over this flag so the token doesn't end up in your shell "
+    "history.",
+)
+@click.option(
+    "--rate-limit",
+    "requests_per_second",
+    type=float,
+    default=1.0,
+    show_default=True,
+    help="Steady-state cap on GraphQL requests/second (search has its own, tighter secondary "
+    "limits). Pass 0 to disable pacing entirely.",
+)
+def fetch_open_prs(
+    output: Path,
+    retries: int,
+    max_in_flight: int,
+    timeout: float,
+    token: str | None,
+    requests_per_second: float,
+) -> None:
+    """Snapshot every open pull request on a conda-forge feedstock.
+
+    Sweeps GitHub's search API (`org:conda-forge is:pr is:open`) in created-date windows small
+    enough to page through, recording each PR's title, author, dates, CI status and kind (human,
+    draft, version update, migration, other bot). `generate site-data` joins the snapshot onto
+    every maintainer's profile. Each run replaces --output entirely; on failure the existing file
+    is left untouched.
+    """
+    console = Console()
+    if not token:
+        raise click.UsageError("fetch open-prs needs a GitHub token (--token or GITHUB_TOKEN).")
+
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        TimeElapsedColumn(),
+        console=console,
+        transient=True,
+    ) as progress:
+        task = progress.add_task("Fetching open pull requests...", total=None)
+
+        def on_step(description: str) -> None:
+            progress.update(task, description=description + "...")
+            if not console.is_terminal:  # e.g. CI logs: the spinner never renders there
+                console.print(description)
+
+        try:
+            payload = asyncio.run(
+                open_prs.run_open_prs_fetch(
+                    token,
+                    requests_per_second=requests_per_second,
+                    max_in_flight=max_in_flight,
+                    retries=retries,
+                    timeout=timeout,
+                    on_step=on_step,
+                )
+            )
+        except FetchError as exc:
+            raise click.ClickException(
+                f"open PR sweep failed, {output} left unchanged: {exc}"
+            ) from exc
+
+    _atomic_write(output, payload)
+    pr_count = sum(len(prs) for prs in payload["feedstocks"].values())
+    console.print(
+        f"[green]Done.[/] {pr_count} open PRs across {len(payload['feedstocks'])} feedstocks "
+        f"written to {output}"
+    )
 
 
 @fetch.command("team-members")

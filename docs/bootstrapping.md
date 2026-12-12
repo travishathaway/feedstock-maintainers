@@ -43,6 +43,7 @@ flowchart TD
   TD --> FH
   LC --> FH
   M --> HA[generate maintainer-history-append / feedstock-count-append]
+  OP[fetch open-prs]
 ```
 
 ## 1. Maintainer pipeline
@@ -129,6 +130,14 @@ fsm generate feedstock-health \
 On later runs add `--since <timestamp>` to the two `fetch` commands so only recently changed
 feedstocks are re-queried. `fetch feedstock-health-signals` also takes `--limit N` to cap
 how many feedstocks one run collects.
+
+```sh
+# Every open PR on any feedstock -> open-prs.json (a full snapshot, replaced each run)
+fsm fetch open-prs
+```
+
+`fetch open-prs` needs a token. It is independent of the tiers: one org-wide search sweep
+covers every feedstock, and `generate site-data` joins it onto each maintainer's profile.
 
 ## 4. History
 

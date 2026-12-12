@@ -110,6 +110,9 @@ fsm generate feedstock-health \
   --transitive-dependencies-file transitive-dependencies.json \
   --output feedstock-health.json
 
+step "Snapshotting open pull requests"
+fsm fetch open-prs --output open-prs.json
+
 # ── History ──────────────────────────────────────────────────────────────────
 if [ "$WITH_BACKFILL" -eq 1 ]; then
   step "Backfilling maintainer history (one-off, slow)"

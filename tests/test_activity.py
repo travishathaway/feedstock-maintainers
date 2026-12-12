@@ -559,3 +559,22 @@ def test_post_graphql_retries_transient_graphql_errors(monkeypatch):
 
     assert _post(handler) == {"ok": 1}
     assert len(calls) == 2
+
+
+def test_secondary_rate_limit_without_headers_pauses_for_a_minute():
+    # 403 with no Retry-After/X-RateLimit-* headers, and /rate_limit says quota remains: a
+    # secondary limit, so every worker pauses for the minute-scale fallback.
+    def handler(_request):
+        return httpx2.Response(
+            200, json={"resources": {"graphql": {"remaining": 4000, "reset": 0}}}
+        )
+
+    response = httpx2.Response(
+        403, json={"message": "You have exceeded a secondary rate limit. Please wait."}
+    )
+    cooldown = Cooldown()
+    free_retry = asyncio.run(
+        act._back_off_rate_limited(_client(handler), "token", response, cooldown, attempt=0)
+    )
+    assert free_retry is False
+    assert cooldown._resume_at - time.monotonic() > 55

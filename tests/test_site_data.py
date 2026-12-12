@@ -7,6 +7,7 @@ from feedstock_maintainers.site_data import (
     IGNORED_PACKAGES,
     _maintainer_graph_adjacency,
     active_maintainer_count_for_feedstocks,
+    build_feedstock_priority,
     build_maintainer_ego_network,
     build_maintainer_profiles,
     build_package_profiles,
@@ -1022,3 +1023,96 @@ def test_build_package_list_row_requires_health():
         "dependent_feedstock_count": 7,
         "transitive_only_ratio": 0.75,
     }
+
+
+# ── open PRs on maintainer profiles ──────────────────────────────────────────────────────────
+
+
+def _pr(number, updated_at="2026-11-01T00:00:00Z", **extra):
+    return {
+        "number": number,
+        "title": f"PR {number}",
+        "author": "someone",
+        "author_is_bot": False,
+        "kind": "human",
+        "created_at": "2026-10-01T00:00:00Z",
+        "updated_at": updated_at,
+        "ci_status": "success",
+        **extra,
+    }
+
+
+def test_maintainer_profile_open_prs_is_none_without_snapshot():
+    profiles = dict(
+        build_maintainer_profiles(
+            {"widget": ["alice"]}, {"alice": _info("alice")}, _maintainer_graph([]), {}
+        )
+    )
+    assert profiles["alice"]["open_prs"] is None
+
+
+def test_maintainer_profile_open_prs_only_for_maintained_feedstocks_newest_first():
+    maintainers = {"widget": ["alice"], "gadget": ["alice", "bob"], "other": ["bob"]}
+    maintainer_info = {"alice": _info("alice"), "bob": _info("bob")}
+    open_prs = {
+        "widget": [_pr(1, "2026-11-01T00:00:00Z")],
+        "gadget": [_pr(7, "2026-11-05T00:00:00Z")],
+        "other": [_pr(3)],
+    }
+    profiles = dict(
+        build_maintainer_profiles(maintainers, maintainer_info, _maintainer_graph([]), {}, open_prs)
+    )
+
+    rows = profiles["alice"]["open_prs"]
+    assert [(row["feedstock"], row["number"]) for row in rows] == [("gadget", 7), ("widget", 1)]
+    assert rows[0]["title"] == "PR 7"
+    # No priority lookup given: defaults, not missing keys.
+    assert rows[0]["downloads_last_month"] == 0
+    assert rows[0]["dependent_feedstock_count"] is None
+
+
+def test_maintainer_profile_open_prs_empty_list_when_nothing_open():
+    profiles = dict(
+        build_maintainer_profiles(
+            {"widget": ["alice"]}, {"alice": _info("alice")}, _maintainer_graph([]), {}, {}
+        )
+    )
+    assert profiles["alice"]["open_prs"] == []
+
+
+def test_feedstock_priority_sums_downloads_and_takes_max_dependents():
+    package_names = {"widget": ["widget", "libwidget", "pypy3.9"], "gadget": []}
+    downloads = {
+        "widget": {"2026-10": 5, "2026-11": 10},
+        "libwidget": {"2026-11": 30},
+        "pypy3.9": {"2026-11": 1000},  # ignored package
+        "gadget": {"2026-11": 4},
+    }
+    transitive = {
+        "widget": {"transitive_dependents": 3},
+        "libwidget": {"transitive_dependents": 12},
+    }
+    priority = build_feedstock_priority(package_names, downloads, transitive)
+
+    assert priority("widget") == {"downloads_last_month": 40, "dependent_feedstock_count": 12}
+    # Empty package_names entry falls back to the feedstock name; not in the graph -> None.
+    assert priority("gadget") == {"downloads_last_month": 4, "dependent_feedstock_count": None}
+
+
+def test_maintainer_profile_open_prs_carry_priority_stats():
+    priority = build_feedstock_priority(
+        {}, {"widget": {"2026-11": 9}}, {"widget": {"transitive_dependents": 2}}
+    )
+    profiles = dict(
+        build_maintainer_profiles(
+            {"widget": ["alice"]},
+            {"alice": _info("alice")},
+            _maintainer_graph([]),
+            {},
+            {"widget": [_pr(1)]},
+            priority,
+        )
+    )
+    row = profiles["alice"]["open_prs"][0]
+    assert row["downloads_last_month"] == 9
+    assert row["dependent_feedstock_count"] == 2

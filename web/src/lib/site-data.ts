@@ -83,6 +83,33 @@ export interface MaintainerProfile {
 	co_maintainers: CoMaintainer[];
 	most_shared_with: { login: string; shared_feedstocks: number } | null;
 	ego_network: EgoNetwork;
+	// Open PRs across every feedstock this maintainer is listed on, newest activity first. null
+	// means no snapshot has been collected yet (distinct from [], nothing open). Optional so
+	// profiles generated before this field existed still load.
+	open_prs?: MaintainerOpenPr[] | null;
+	// When the open PR snapshot was taken (ISO 8601), or null without one.
+	open_prs_fetched_at?: string | null;
+}
+
+export type OpenPrKind = 'human' | 'draft' | 'version_update' | 'migration' | 'bot_other';
+export type CiStatus = 'success' | 'failure' | 'pending';
+
+export interface MaintainerOpenPr {
+	feedstock: string;
+	number: number;
+	title: string;
+	// null for a deleted ("ghost") GitHub account.
+	author: string | null;
+	author_is_bot: boolean;
+	kind: OpenPrKind;
+	created_at: string;
+	updated_at: string;
+	// null when the PR's latest commit has no checks at all.
+	ci_status: CiStatus | null;
+	// Latest month's downloads, summed over every package the feedstock builds.
+	downloads_last_month: number;
+	// Feedstocks depending on it (transitively); null when it isn't in the dependency graph.
+	dependent_feedstock_count: number | null;
 }
 
 export interface PackageMaintainer {

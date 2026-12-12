@@ -2,6 +2,7 @@
 	import { resolve } from '$app/paths';
 	import Avatar from '$lib/components/Avatar.svelte';
 	import EgoNetwork from '$lib/components/EgoNetwork.svelte';
+	import OpenPullRequests from '$lib/components/OpenPullRequests.svelte';
 	import { loadMaintainerProfile, type MaintainerProfile } from '$lib/site-data';
 	import { formatNumber } from '$lib/format';
 	import type { PageProps } from './$types';
@@ -172,6 +173,14 @@
 			</div>
 		</div>
 	</div>
+
+	{#if profile.open_prs}
+		<OpenPullRequests
+			prs={profile.open_prs}
+			fetchedAt={profile.open_prs_fetched_at ?? null}
+			login={profile.login}
+		/>
+	{/if}
 
 	{#if profile.co_maintainers.length > 0}
 		<div class="card text-bg-light mt-2 mb-4">
