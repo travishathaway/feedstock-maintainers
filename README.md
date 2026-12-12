@@ -1,5 +1,7 @@
 # feedstock-maintainers
 
+[![CI](https://github.com/travishathaway/feedstock-maintainers/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/travishathaway/feedstock-maintainers/actions/workflows/ci.yml)
+
 > [!WARNING]
 > **Experimental project** for gathering insights into who maintains [conda-forge](https://conda-forge.org/)
 > feedstocks: how many people maintain each package, who co-maintains with whom, and what that
@@ -112,16 +114,49 @@ scripts/bootstrap.sh --help
 
 Every command has `--help` for its options (e.g. `fsm generate maintainers --help`).
 
-Run the test suite with:
+Run the Python test suite and the linters with:
 
 ```sh
 pixi run test
+pixi run lint
 ```
+
+### Fetching live site data for local testing
+
+The web app and its tests need the JSON data that `generate site-data` produces. You don't have
+to build it yourself: the deployed site publishes its data next to the pages, and
+`fetch site-data` downloads it from there.
+
+```sh
+pixi run fetch-site-data
+```
+
+The command asks which GitHub repository to fetch from (`OWNER/NAME`), because you may run the
+workflows in your own copy of this repository. Skip the prompt with `--repo` or by setting
+`FSM_SITE_REPO`:
+
+```sh
+pixi run fetch-site-data --repo your-user/feedstock-maintainers
+FSM_SITE_REPO=your-user/feedstock-maintainers pixi run fetch-site-data
+```
+
+Useful options (see `fsm fetch site-data --help`):
+
+| Option | Meaning |
+| --- | --- |
+| `--base-url URL` | Fetch from a custom domain instead of `https://OWNER.github.io/NAME/`. |
+| `--output-dir DIR` | Where to write the data (default `web/static/data`). |
+| `--maintainers N`, `--packages N` | How many of the most popular profiles to fetch (default 50 each; anything the overview pages link to is always included). |
+| `--all` | Fetch every profile. This is roughly 170 MB in ~40k files, so it is slow. |
+
+The repository needs GitHub Pages enabled and a successful `pages.yml` run, since that is what
+publishes the data. By default only a sample of the profiles is fetched, along with matching
+`maintainers/index.json` and `packages/index.json` files so that `pnpm build` prerenders exactly
+what was fetched.
 
 ### Running the web app
 
-The web app expects graph data at `web/static/data/maintainer-graph.json`, produced by
-`generate maintainer-graph` above.
+With the data fetched as above (the app reads `web/static/data/`):
 
 With Docker Compose:
 
@@ -140,15 +175,41 @@ pnpm install
 pnpm dev
 ```
 
+### Testing the web app
+
+From the `web` directory:
+
+```sh
+pnpm check       # svelte-check / TypeScript
+pnpm test        # Vitest unit tests for the modules in src/lib
+pnpm test:e2e    # Playwright end-to-end tests against the production build
+```
+
+The end-to-end tests always run against **live data**: run `pixi run fetch-site-data` first (the
+tests refuse to start without it). They read the fetched JSON to work out what each page should
+show, instead of hard-coding numbers, so they keep working as the dataset changes. Requests to
+anything other than the local preview server are blocked, so the tests don't depend on GitHub
+avatars or the conda repodata the package page queries. The first run needs
+`pnpm exec playwright install chromium`.
+
+### Continuous integration
+
+[`ci.yml`](.github/workflows/ci.yml) runs on every pull request and on pushes to `main`: the
+Python tests, the linters and type checks (`pixi run lint`), the web type check and unit tests,
+and the end-to-end tests. The end-to-end job fetches the data from this repository's own
+deployed site, so it depends on GitHub Pages being up; set a repository variable named
+`SITE_REPO` (`OWNER/NAME`) to test against a different deployment.
+
 ## Contributing
 
 Contributions are welcome! A few general guidelines:
 
 - Open an issue before starting significant work, to discuss the approach first.
 - Keep pull requests focused — one logical change per PR.
-- Add or update tests for any behavior change (`pixi run test` for the CLI).
+- Add or update tests for any behavior change (`pixi run test` for the CLI, `pnpm test` and
+  `pnpm test:e2e` in `web/` for the web app).
 - Follow the existing code style; there are no strict formatter/linter requirements enforced yet.
-- Make sure existing tests pass before opening a PR.
+- Make sure existing tests pass before opening a PR (CI runs them all).
 - Be respectful and constructive in issues and reviews.
 
 ## License

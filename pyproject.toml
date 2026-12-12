@@ -76,6 +76,7 @@ generate-maintainer-graph = "feedstock-maintainers generate maintainer-graph --o
 generate-maintainer-countries = "feedstock-maintainers generate maintainer-countries"
 generate-package-maintainers = "feedstock-maintainers generate package-maintainers"
 generate-maintainer-coverage = "feedstock-maintainers generate maintainer-coverage"
+fetch-site-data = "feedstock-maintainers fetch site-data"
 generate-site-data = "feedstock-maintainers generate site-data"
 
 [tool.pixi.feature.dev.tasks]
