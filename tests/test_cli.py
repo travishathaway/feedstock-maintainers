@@ -841,6 +841,19 @@ def test_generate_site_data_copies_history_files_when_present(tmp_path):
     )
 
 
+def test_generate_site_data_copies_the_maintainer_graph(tmp_path):
+    _write_minimal_site_data_inputs(tmp_path)
+    output_dir = tmp_path / "output"
+
+    result = _invoke_generate_site_data(tmp_path, output_dir)
+
+    assert result.exit_code == 0, result.output
+    assert json.loads((output_dir / "maintainer-graph.json").read_text()) == {
+        "nodes": [],
+        "edges": [],
+    }
+
+
 def test_generate_site_data_skips_missing_history_files_without_failing(tmp_path):
     _write_minimal_site_data_inputs(tmp_path)
     output_dir = tmp_path / "output"

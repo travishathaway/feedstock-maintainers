@@ -1,53 +1,59 @@
-"""Download the data files of an already-deployed site (GitHub Pages) for local use.
+"""Download the latest `recipe-cache` artifact that `update.yml` uploads, for local use.
 
-`pages.yml` publishes `web/static/data/**` next to the site itself, so the latest live dataset
-is always available at `<pages url>/data/...`. The full dataset is ~170 MB across ~40k files, far
-too much for routine local development or CI, so by default this fetches the small top-level
-files plus a sample of the most popular maintainer and package profiles (and everything the
-overview pages link to), and writes matching `maintainers/index.json` / `packages/index.json`
-so `vite build` prerenders exactly what was fetched. `fetch_all=True` mirrors everything.
+`update.yml` runs every few hours and uploads every root artifact (recipe cache, maintainers,
+graphs, download stats, health, ...) as a single `recipe_cache.tar.gz` inside the `recipe-cache`
+Actions artifact. `pages.yml` builds the site from that same archive, so extracting it into the
+repository root and running `fsm generate site-data` reproduces the deployed dataset locally.
+
+Actions artifacts can only be downloaded with a GitHub token (even on public repositories) and
+are kept for one day, so the latest successful run is looked up the same way the workflows'
+`find-source` jobs do it.
 """
 
 from __future__ import annotations
 
 import asyncio
-import json
+import os
 import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import zipfile
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import quote
 
 import httpx2
 
 DEFAULT_REPO = "travishathaway/feedstock-maintainers"
+ARTIFACT_NAME = "recipe-cache"
+ARCHIVE_NAME = "recipe_cache.tar.gz"
+# Both run the same pipeline (cold-start.yml calls update.yml), so either one's artifact will do.
+WORKFLOWS: tuple[str, ...] = ("update.yml", "cold-start.yml")
 
-# (file name, required). A missing required file means the base URL is wrong or the site has
-# never been deployed; optional ones are produced independently and may legitimately not exist yet.
-TOP_LEVEL_FILES: tuple[tuple[str, bool], ...] = (
-    ("maintainer-overview.json", True),
-    ("package-overview.json", True),
-    ("search-index.json", True),
-    ("package-list.json", False),
-    ("feedstock-count-history.json", False),
-    ("maintainer-history.json", False),
-    ("maintainer-countries.json", False),
-)
-
+_API = "https://api.github.com"
+_API_VERSION = "2022-11-28"
 _REPO_RE = re.compile(r"^(?P<owner>[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)/(?P<name>[\w.-]+)$")
 
 
 class SiteFetchError(Exception):
-    """The site data could not be fetched (bad repo/URL, network failure, ...)."""
+    """The artifact could not be fetched (bad repo, no token, no live artifact, ...)."""
+
+
+@dataclass(frozen=True)
+class ArtifactInfo:
+    id: int
+    run_id: int
+    run_created_at: str
+    size_in_bytes: int
 
 
 @dataclass
 class SiteFetchResult:
-    output_dir: Path
-    top_level: int = 0
-    maintainers: int = 0
-    packages: int = 0
-    warnings: list[str] = field(default_factory=list)
+    artifact: ArtifactInfo
+    dest: Path
+    extracted: list[str]
 
 
 def parse_repo(repo: str) -> tuple[str, str]:
@@ -58,183 +64,178 @@ def parse_repo(repo: str) -> tuple[str, str]:
     return match["owner"], match["name"]
 
 
-def default_base_url(repo: str) -> str:
-    """The GitHub Pages URL a repository's site is served from.
-
-    Project sites live at `https://<owner>.github.io/<name>/`; a repository literally named
-    `<owner>.github.io` is the user site, served from the domain root.
-    """
-    owner, name = parse_repo(repo)
-    if name.lower() == f"{owner.lower()}.github.io":
-        return f"https://{owner}.github.io/"
-    return f"https://{owner}.github.io/{name}/"
-
-
-def _data_url(base_url: str, path: str) -> str:
-    return f"{base_url.rstrip('/')}/data/{path}"
-
-
-def _is_safe_name(name: object) -> bool:
-    """Profile names become local file names, so refuse anything that could escape the dir."""
-    return (
-        isinstance(name, str)
-        and bool(name)
-        and "/" not in name
-        and "\\" not in name
-        and "\x00" not in name
-        and not name.startswith(".")
+def resolve_token(token: str | None = None) -> str:
+    """The token to use: `token`, else $GITHUB_TOKEN / $GH_TOKEN, else `gh auth token`."""
+    for candidate in (token, os.environ.get("GITHUB_TOKEN"), os.environ.get("GH_TOKEN")):
+        if candidate and candidate.strip():
+            return candidate.strip()
+    gh = shutil.which("gh")
+    if gh:
+        try:
+            out = subprocess.run(  # noqa: S603 -- fixed argv, gh resolved via PATH
+                [gh, "auth", "token"], capture_output=True, text=True, timeout=10, check=False
+            )
+        except (OSError, subprocess.SubprocessError):
+            out = None
+        if out is not None and out.returncode == 0 and out.stdout.strip():
+            return out.stdout.strip()
+    raise SiteFetchError(
+        "Downloading GitHub Actions artifacts requires a GitHub token, even for public "
+        "repositories. Pass --token, set GITHUB_TOKEN, or log in with `gh auth login`."
     )
 
 
-def _write_bytes(path: Path, content: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_bytes(content)
-    tmp.replace(path)
+def _headers(token: str) -> dict[str, str]:
+    return {
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": _API_VERSION,
+        "Authorization": f"Bearer {token}",
+    }
 
 
-def _write_index(path: Path, names: list[str]) -> None:
-    _write_bytes(path, (json.dumps(sorted(set(names)), indent=2) + "\n").encode("utf-8"))
+def _raise_for_status(response: httpx2.Response, what: str) -> None:
+    if response.status_code < 400:
+        return
+    hint = ""
+    if response.status_code in (401, 403):
+        hint = " Check that the token is valid and can read this repository's Actions."
+    elif response.status_code == 404:
+        hint = " Check the repository name and that the token can access it."
+    raise SiteFetchError(f"HTTP {response.status_code} while {what}.{hint}")
 
 
-async def _get(client: httpx2.AsyncClient, url: str, retries: int = 3) -> httpx2.Response | None:
-    """GET `url`; `None` on 404, `SiteFetchError` on anything else that stays wrong."""
+async def _get_json(
+    client: httpx2.AsyncClient, url: str, what: str, *, params=None, retries: int = 3
+) -> dict:
+    """GET a GitHub API URL, retrying transient failures (network errors, 5xx, 429)."""
     last: Exception | None = None
     for attempt in range(retries + 1):
         try:
-            response = await client.get(url)
+            response = await client.get(url, params=params)
         except httpx2.HTTPError as exc:
             last = exc
         else:
-            if response.status_code == 404:
-                return None
-            if response.status_code < 400:
-                return response
             if response.status_code < 500 and response.status_code != 429:
-                raise SiteFetchError(f"HTTP {response.status_code} for {url}")
-            last = SiteFetchError(f"HTTP {response.status_code} for {url}")
+                _raise_for_status(response, what)
+                try:
+                    return response.json()
+                except ValueError as exc:
+                    raise SiteFetchError(f"Non-JSON response while {what}") from exc
+            last = SiteFetchError(f"HTTP {response.status_code}")
         if attempt < retries:
             await asyncio.sleep(0.5 * (2**attempt))
-    raise SiteFetchError(f"Failed to fetch {url}: {last}")
+    raise SiteFetchError(f"Failed while {what}: {last}")
 
 
-def _select(
-    maintainer_overview: dict,
-    package_overview: dict,
-    search_index: dict,
-    package_list: dict | None,
-    max_maintainers: int,
-    max_packages: int,
-) -> tuple[list[str], list[str]]:
-    """Pick the profiles to fetch: the N most popular, plus everything the overviews link to."""
-    maintainers: dict[str, None] = {}  # ordered set
-    packages: dict[str, None] = {}
+async def find_latest_artifact(client: httpx2.AsyncClient, owner: str, name: str) -> ArtifactInfo:
+    """The newest live `recipe-cache` artifact across successful runs of `WORKFLOWS`."""
+    runs: list[dict] = []
+    for workflow in WORKFLOWS:
+        url = f"{_API}/repos/{owner}/{name}/actions/workflows/{workflow}/runs"
+        try:
+            data = await _get_json(
+                client,
+                url,
+                f"listing {workflow} runs",
+                params={"status": "success", "per_page": 20},
+            )
+        except SiteFetchError as exc:
+            # A fork may not carry cold-start.yml; only update.yml is essential.
+            if workflow != WORKFLOWS[0] and "HTTP 404" in str(exc):
+                continue
+            raise
+        runs.extend(data.get("workflow_runs", []))
+    runs.sort(key=lambda run: run["created_at"], reverse=True)
 
-    for row in search_index.get("maintainers", [])[:max_maintainers]:
-        maintainers[row[0]] = None
-    for name in search_index.get("packages", [])[:max_packages]:
-        packages[name] = None
-    if package_list:
-        for row in package_list.get("packages", [])[:max_packages]:
-            packages[row["name"]] = None
+    for run in runs:
+        url = f"{_API}/repos/{owner}/{name}/actions/runs/{run['id']}/artifacts"
+        data = await _get_json(client, url, f"listing artifacts of run {run['id']}")
+        for artifact in data.get("artifacts", []):
+            if artifact.get("name") == ARTIFACT_NAME and not artifact.get("expired"):
+                return ArtifactInfo(
+                    id=artifact["id"],
+                    run_id=run["id"],
+                    run_created_at=run["created_at"],
+                    size_in_bytes=artifact.get("size_in_bytes", 0),
+                )
 
-    for m in maintainer_overview.get("top_maintainers", []):
-        maintainers[m["login"]] = None
-    for p in maintainer_overview.get("popular_packages", []):
-        packages[p["name"]] = None
-        if p.get("top_maintainer_login"):
-            maintainers[p["top_maintainer_login"]] = None
-    most_depended_on = package_overview.get("stats", {}).get("most_depended_on")
-    if most_depended_on:
-        packages[most_depended_on["name"]] = None
+    raise SiteFetchError(
+        f"No live '{ARTIFACT_NAME}' artifact found in {owner}/{name}. Artifacts are kept for one "
+        f"day, so {WORKFLOWS[0]} must have succeeded recently."
+    )
 
-    return list(maintainers), list(packages)
+
+async def download_artifact(
+    client: httpx2.AsyncClient,
+    owner: str,
+    name: str,
+    artifact: ArtifactInfo,
+    target: Path,
+    on_progress: Callable[[int, int | None], None] | None = None,
+) -> None:
+    """Stream the artifact's zip to `target`. GitHub redirects to blob storage; httpx drops the
+    Authorization header on that cross-origin redirect."""
+    url = f"{_API}/repos/{owner}/{name}/actions/artifacts/{artifact.id}/zip"
+    try:
+        async with client.stream("GET", url) as response:
+            if response.status_code >= 400:
+                await response.aread()
+                _raise_for_status(response, f"downloading artifact {artifact.id}")
+            length = response.headers.get("content-length")
+            total = int(length) if length else (artifact.size_in_bytes or None)
+            done = 0
+            with target.open("wb") as fh:
+                async for chunk in response.aiter_bytes():
+                    fh.write(chunk)
+                    done += len(chunk)
+                    if on_progress:
+                        on_progress(done, total)
+    except httpx2.HTTPError as exc:
+        raise SiteFetchError(f"Failed to download artifact {artifact.id}: {exc}") from exc
+
+
+def extract_archive(zip_path: Path, dest: Path) -> list[str]:
+    """Extract `recipe_cache.tar.gz` from the artifact zip into `dest`; return the top-level names.
+
+    Uses tarfile's "data" filter, which refuses absolute paths, `..` traversal and links that
+    point outside `dest`.
+    """
+    dest.mkdir(parents=True, exist_ok=True)
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            if ARCHIVE_NAME not in zf.namelist():
+                raise SiteFetchError(f"The artifact does not contain {ARCHIVE_NAME}.")
+            with zf.open(ARCHIVE_NAME) as raw, tarfile.open(fileobj=raw, mode="r:gz") as tar:
+                members = tar.getmembers()
+                tar.extractall(dest, members=members, filter="data")
+    except zipfile.BadZipFile as exc:
+        raise SiteFetchError("The downloaded artifact is not a valid zip file.") from exc
+    except tarfile.TarError as exc:
+        raise SiteFetchError(f"Could not extract {ARCHIVE_NAME}: {exc}") from exc
+    return sorted({Path(m.name).parts[0] for m in members if Path(m.name).parts})
 
 
 async def fetch_site_data(
-    base_url: str,
-    output_dir: Path,
+    repo: str,
+    dest: Path,
     *,
-    max_maintainers: int = 50,
-    max_packages: int = 50,
-    fetch_all: bool = False,
-    concurrency: int = 16,
-    timeout: float = 30.0,
+    token: str,
+    timeout: float = 60.0,
     transport: httpx2.AsyncBaseTransport | None = None,
-    on_progress: Callable[[int, int], None] | None = None,
+    on_found: Callable[[ArtifactInfo], None] | None = None,
+    on_progress: Callable[[int, int | None], None] | None = None,
 ) -> SiteFetchResult:
-    """Download the live site data under `base_url` into `output_dir` (see module docstring)."""
-    result = SiteFetchResult(output_dir=output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-
+    """Find, download and extract the latest `recipe-cache` artifact of `repo` into `dest`."""
+    owner, name = parse_repo(repo)
+    dest.mkdir(parents=True, exist_ok=True)
     async with httpx2.AsyncClient(
-        timeout=timeout, follow_redirects=True, transport=transport
+        timeout=timeout, follow_redirects=True, headers=_headers(token), transport=transport
     ) as client:
-        loaded: dict[str, dict] = {}
-        for filename, required in TOP_LEVEL_FILES:
-            url = _data_url(base_url, filename)
-            response = await _get(client, url)
-            if response is None:
-                if required:
-                    raise SiteFetchError(
-                        f"{url} not found (404). Check the repository / --base-url, that GitHub "
-                        "Pages is enabled for it, and that its pages.yml workflow has run."
-                    )
-                result.warnings.append(f"{filename} not found, skipping")
-                continue
-            try:
-                loaded[filename] = response.json()
-            except ValueError as exc:
-                raise SiteFetchError(f"{url} is not valid JSON") from exc
-            _write_bytes(output_dir / filename, response.content)
-            result.top_level += 1
-
-        if fetch_all:
-            maintainers: list[str] = []
-            packages: list[str] = []
-            for kind, target in (("maintainers", maintainers), ("packages", packages)):
-                url = _data_url(base_url, f"{kind}/index.json")
-                response = await _get(client, url)
-                if response is None:
-                    raise SiteFetchError(f"{url} not found (404); cannot use --all.")
-                target.extend(response.json())
-        else:
-            maintainers, packages = _select(
-                loaded["maintainer-overview.json"],
-                loaded["package-overview.json"],
-                loaded["search-index.json"],
-                loaded.get("package-list.json"),
-                max_maintainers,
-                max_packages,
-            )
-
-        jobs = [("maintainers", n) for n in maintainers] + [("packages", n) for n in packages]
-        fetched: dict[str, list[str]] = {"maintainers": [], "packages": []}
-        semaphore = asyncio.Semaphore(concurrency)
-        done = 0
-
-        async def one(kind: str, name: str) -> None:
-            nonlocal done
-            if not _is_safe_name(name):
-                result.warnings.append(f"skipping unsafe {kind} name {name!r}")
-                return
-            async with semaphore:
-                response = await _get(
-                    client, _data_url(base_url, f"{kind}/{quote(name, safe='')}.json")
-                )
-            if response is None:
-                result.warnings.append(f"{kind}/{name}.json not found, skipping")
-            else:
-                _write_bytes(output_dir / kind / f"{name}.json", response.content)
-                fetched[kind].append(name)
-            done += 1
-            if on_progress:
-                on_progress(done, len(jobs))
-
-        await asyncio.gather(*(one(kind, name) for kind, name in jobs))
-
-    _write_index(output_dir / "maintainers" / "index.json", fetched["maintainers"])
-    _write_index(output_dir / "packages" / "index.json", fetched["packages"])
-    result.maintainers = len(fetched["maintainers"])
-    result.packages = len(fetched["packages"])
-    return result
+        artifact = await find_latest_artifact(client, owner, name)
+        if on_found:
+            on_found(artifact)
+        with tempfile.TemporaryDirectory(dir=dest, prefix=".fsm-artifact-") as tmp:
+            zip_path = Path(tmp) / f"{ARTIFACT_NAME}.zip"
+            await download_artifact(client, owner, name, artifact, zip_path, on_progress)
+            extracted = extract_archive(zip_path, dest)
+    return SiteFetchResult(artifact=artifact, dest=dest, extracted=extracted)

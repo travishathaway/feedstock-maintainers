@@ -80,10 +80,15 @@ jobs:
   web-e2e:
     name: Web end-to-end tests (live data)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read   # download the latest recipe-cache artifact
     env:
-      # The site (and its data) deployed from this repository; override with a repository
-      # variable named SITE_REPO to test against a different deployment.
+      # The data comes from this repository's latest update.yml artifact; override with a
+      # repository variable named SITE_REPO to use another copy (the job token must be able to
+      # read that repository's Actions artifacts).
       FSM_SITE_REPO: ${{ vars.SITE_REPO || github.repository }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -103,10 +108,11 @@ jobs:
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
 
-      # Always the latest deployed dataset, never checked-in fixtures: the tests derive their
-      # expectations from these files, so drift in the real data is caught here.
-      - name: Fetch the latest live site data
-        run: pixi run fetch-site-data
+      # Always the latest real dataset (generated from the newest update.yml artifact, exactly
+      # as pages.yml does), never checked-in fixtures: the tests derive their expectations from
+      # these files, so drift in the real data is caught here.
+      - name: Fetch the latest data and generate the site data
+        run: pixi run site-data
 
       - name: Install dependencies
         working-directory: web

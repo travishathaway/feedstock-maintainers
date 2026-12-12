@@ -1116,3 +1116,254 @@ def test_maintainer_profile_open_prs_carry_priority_stats():
     row = profiles["alice"]["open_prs"][0]
     assert row["downloads_last_month"] == 9
     assert row["dependent_feedstock_count"] == 2
+
+
+# ── maintainer profile: feedstock rows and stats ─────────────────────────────────────────────
+
+
+def _health(score, tier, last_activity_at="2026-11-01T00:00:00Z"):
+    return {"score": score, "tier": tier, "last_activity_at": last_activity_at}
+
+
+def _activity(**monthly_by_login):
+    return {
+        "active_maintainers": {
+            login: {"total_events": sum(monthly.values()), "monthly": monthly}
+            for login, monthly in monthly_by_login.items()
+        }
+    }
+
+
+def _rich_profiles(**overrides):
+    maintainers = {
+        "widget": ["alice", "bob"],
+        "gadget": ["alice"],
+        "gizmo": ["alice", "bob", "carol", "conda-forge/team"],
+        "other": ["bob"],
+    }
+    package_names = {"widget": ["widget", "libwidget"], "gadget": [], "gizmo": ["gizmo"]}
+    downloads = {
+        "widget": {"2026-10": 5, "2026-11": 10},
+        "libwidget": {"2026-11": 30},
+        "gadget": {"2026-11": 4},
+        "gizmo": {"2026-09": 1, "2026-11": 100},
+    }
+    priority = build_feedstock_priority(
+        package_names, downloads, {"gizmo": {"transitive_dependents": 7}}
+    )
+    kwargs = {
+        "feedstock_activity": {
+            "widget": _activity(alice={"2026-10": 2, "2026-11": 1}, bob={"2026-09": 4}),
+            "gizmo": _activity(bob={"2026-11": 1}),
+        },
+        "feedstock_health": {"widget": _health(91.5, "active"), "gizmo": _health(40, "quiet")},
+        "listed_counts": {"gizmo": 6},
+        "normalized_package_downloads": downloads,
+        **overrides,
+    }
+    return dict(
+        build_maintainer_profiles(
+            maintainers,
+            {login: _info(login) for login in ("alice", "bob", "carol")},
+            _maintainer_graph([]),
+            package_names,
+            {"widget": [_pr(1), _pr(2)], "gizmo": []},
+            priority,
+            **kwargs,
+        )
+    )
+
+
+def test_maintainer_profile_feedstock_rows_ranked_by_downloads():
+    rows = {row["name"]: row for row in _rich_profiles()["alice"]["feedstocks"]}
+    assert list(rows) == ["gizmo", "widget", "gadget"]
+    assert rows["widget"] == {
+        "name": "widget",
+        "packages": ["libwidget", "widget"],
+        "maintainer_count": 2,
+        "downloads_last_month": 40,
+        "dependent_feedstock_count": None,
+        "open_pr_count": 2,
+        "health_score": 91.5,
+        "health_tier": "active",
+        "last_activity_at": "2026-11-01T00:00:00Z",
+        "activity_events": 3,
+    }
+    # Team members are counted (listed_counts), the team handle itself is not.
+    assert rows["gizmo"]["maintainer_count"] == 6
+    assert rows["gizmo"]["dependent_feedstock_count"] == 7
+    # Tracked but inactive -> 0; untracked / unscored -> None.
+    assert rows["gizmo"]["activity_events"] == 0
+    assert rows["gizmo"]["open_pr_count"] == 0
+    assert rows["gadget"]["activity_events"] is None
+    assert rows["gadget"]["open_pr_count"] == 0
+    assert rows["gadget"]["health_tier"] is None
+    assert rows["gadget"]["packages"] == ["gadget"]
+
+
+def test_maintainer_profile_feedstock_rows_open_pr_count_none_without_snapshot():
+    profiles = dict(
+        build_maintainer_profiles(
+            {"widget": ["alice"]}, {"alice": _info("alice")}, _maintainer_graph([]), {}
+        )
+    )
+    (row,) = profiles["alice"]["feedstocks"]
+    assert row["open_pr_count"] is None
+    assert row["maintainer_count"] == 1
+    assert row["activity_events"] is None
+
+
+def test_maintainer_stats_aggregate_feedstock_rows():
+    stats = _rich_profiles()["alice"]["stats"]
+    assert stats["downloads_monthly"] == [
+        {"month": "2026-09", "downloads": 1},
+        {"month": "2026-10", "downloads": 5},
+        {"month": "2026-11", "downloads": 144},
+    ]
+    assert stats["downloads_last_month_total"] == 144
+    # Months span every feedstock's activity, so bob's 2026-09 shows up as a zero for alice.
+    assert stats["activity_monthly"] == [
+        {"month": "2026-09", "events": 0},
+        {"month": "2026-10", "events": 2},
+        {"month": "2026-11", "events": 1},
+    ]
+    assert stats["tracked_feedstock_count"] == 2
+    assert stats["active_feedstock_count"] == 1
+    assert stats["sole_maintainer_count"] == 1
+    assert stats["health_tier_counts"] == {
+        "active": 1,
+        "quiet": 1,
+        "needs_attention": 0,
+        "exempt": 0,
+        "not_scored": 1,
+    }
+    assert stats["maintainer_count_buckets"] == [
+        {"label": "1", "count": 1},
+        {"label": "2", "count": 1},
+        {"label": "3", "count": 0},
+        {"label": "4-5", "count": 0},
+        {"label": "6+", "count": 1},
+    ]
+
+
+def test_maintainer_stats_downloads_count_a_shared_package_once():
+    maintainers = {"blas": ["alice"], "lapack": ["alice"]}
+    package_names = {"blas": ["libblas"], "lapack": ["libblas"]}
+    downloads = {"libblas": {"2026-11": 10}}
+    profiles = dict(
+        build_maintainer_profiles(
+            maintainers,
+            {"alice": _info("alice")},
+            _maintainer_graph([]),
+            package_names,
+            normalized_package_downloads=downloads,
+        )
+    )
+    assert profiles["alice"]["stats"]["downloads_last_month_total"] == 10
+
+
+def test_maintainer_stats_split_monthly_series_by_feedstock():
+    stats = _rich_profiles()["alice"]["stats"]
+    # Aligned with downloads_monthly (2026-09..11), largest first.
+    assert stats["downloads_by_feedstock"] == [
+        {"feedstock": "gizmo", "monthly": [1, 0, 100]},
+        {"feedstock": "widget", "monthly": [0, 5, 40]},
+        {"feedstock": "gadget", "monthly": [0, 0, 4]},
+    ]
+    # Aligned with activity_monthly. Only widget: gizmo is tracked but alice had no events
+    # there, and gadget isn't tracked at all.
+    assert stats["activity_by_feedstock"] == [{"feedstock": "widget", "monthly": [0, 2, 1]}]
+
+
+def test_maintainer_stats_split_lists_every_feedstock_with_downloads():
+    names = [f"fs{i}" for i in range(7)]
+    downloads = {name: {"2026-11": 10 * i} for i, name in enumerate(names)}
+    stats = dict(
+        build_maintainer_profiles(
+            {name: ["alice"] for name in names},
+            {"alice": _info("alice")},
+            _maintainer_graph([]),
+            {},
+            normalized_package_downloads=downloads,
+        )
+    )["alice"]["stats"]
+    # Largest first; fs0 had no downloads in the window, so it isn't offered.
+    assert [series["feedstock"] for series in stats["downloads_by_feedstock"]] == [
+        "fs6",
+        "fs5",
+        "fs4",
+        "fs3",
+        "fs2",
+        "fs1",
+    ]
+    named = sum(series["monthly"][-1] for series in stats["downloads_by_feedstock"])
+    assert stats["downloads_monthly"][-1]["downloads"] == named
+
+
+def test_maintainer_stats_split_credits_a_shared_package_once():
+    stats = dict(
+        build_maintainer_profiles(
+            {"blas": ["alice"], "lapack": ["alice"]},
+            {"alice": _info("alice")},
+            _maintainer_graph([]),
+            {"blas": ["libblas"], "lapack": ["libblas", "liblapack"]},
+            normalized_package_downloads={"libblas": {"2026-11": 10}, "liblapack": {"2026-11": 1}},
+        )
+    )["alice"]["stats"]
+    # lapack has the most downloads among the feedstocks building libblas, so it gets them.
+    # blas is left with nothing of its own, so it isn't offered.
+    assert stats["downloads_by_feedstock"] == [{"feedstock": "lapack", "monthly": [11]}]
+    assert stats["downloads_monthly"] == [{"month": "2026-11", "downloads": 11}]
+
+
+def test_maintainer_stats_downloads_series_keeps_the_last_12_months():
+    downloads = {"widget": {f"2025-{m:02d}": m for m in range(1, 13)} | {"2026-01": 99}}
+    profiles = dict(
+        build_maintainer_profiles(
+            {"widget": ["alice"]},
+            {"alice": _info("alice")},
+            _maintainer_graph([]),
+            {},
+            normalized_package_downloads=downloads,
+        )
+    )
+    series = profiles["alice"]["stats"]["downloads_monthly"]
+    assert len(series) == 12
+    assert series[0]["month"] == "2025-02"
+    assert series[-1] == {"month": "2026-01", "downloads": 99}
+
+
+def test_maintainer_stats_without_optional_sources():
+    stats = dict(
+        build_maintainer_profiles(
+            {"widget": ["alice"]}, {"alice": _info("alice")}, _maintainer_graph([]), {}
+        )
+    )["alice"]["stats"]
+    assert stats["downloads_monthly"] == []
+    assert stats["downloads_last_month_total"] == 0
+    assert stats["activity_monthly"] == []
+    assert stats["downloads_by_feedstock"] == []
+    assert stats["activity_by_feedstock"] == []
+    assert stats["tracked_feedstock_count"] == 0
+    assert stats["health_tier_counts"]["not_scored"] == 1
+
+
+def test_maintainer_feedstock_count_percentile():
+    profiles = _rich_profiles()
+    # Feedstock counts: alice 3, bob 3, carol 1 -> alice maintains more than 1 of 3.
+    assert profiles["alice"]["stats"]["feedstock_count_percentile"] == 33.3
+    assert profiles["carol"]["stats"]["feedstock_count_percentile"] == 0.0
+
+
+def test_feedstock_count_percentile_is_floored_never_100():
+    maintainers = {"a": ["top", "mid", "low"], "b": ["top", "mid"], "c": ["top"]}
+    profiles = dict(
+        build_maintainer_profiles(
+            maintainers,
+            {login: _info(login) for login in ("top", "mid", "low")},
+            _maintainer_graph([]),
+            {},
+        )
+    )
+    # 2 of 3 maintain fewer: 66.67% floors to 66.6, not 66.7.
+    assert profiles["top"]["stats"]["feedstock_count_percentile"] == 66.6

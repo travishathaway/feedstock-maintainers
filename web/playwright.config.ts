@@ -4,16 +4,17 @@ import { defineConfig, devices } from '@playwright/test';
 
 const PORT = 4173;
 
-// The e2e suite always runs against a real, live dataset (never checked-in fixtures): fetch the
-// latest deployed data first with `pixi run fetch-site-data` (CLI: `fsm fetch site-data`). Checked
+// The e2e suite always runs against a real, live dataset (never checked-in fixtures): build it
+// from the latest update.yml artifact first with `pixi run site-data` (CLI: `fsm fetch
+// site-data`, then `fsm generate site-data`). Checked
 // here, at config load, so a missing dataset fails fast instead of as a confusing build error.
 const dataDir = join(import.meta.dirname, 'static', 'data');
 for (const file of ['maintainer-overview.json', 'package-overview.json', 'search-index.json']) {
 	if (!existsSync(join(dataDir, file))) {
 		throw new Error(
 			`Missing ${join(dataDir, file)}.\n` +
-				'The e2e tests run against live site data. Fetch it first with:\n' +
-				'  pixi run fetch-site-data     (from the repository root)\n'
+				'The e2e tests run against live site data. Fetch and generate it first with:\n' +
+				'  pixi run site-data     (from the repository root)\n'
 		);
 	}
 }

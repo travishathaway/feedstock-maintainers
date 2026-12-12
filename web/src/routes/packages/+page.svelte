@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { replaceState } from '$app/navigation';
+	import { currentTab, openTab, tabHref } from '$lib/tabs';
 	import EnvironmentInspector from '$lib/components/EnvironmentInspector.svelte';
 	import PackageList from '$lib/components/PackageList.svelte';
 	import {
@@ -18,18 +18,20 @@
 	let error = $state<string | undefined>(undefined);
 	let listError = $state<string | undefined>(undefined);
 	let loading = $state(true);
-	let tab = $state<'all' | 'inspect'>('all');
+	const TABS = ['all', 'inspect'] as const;
+	let tab = $state<(typeof TABS)[number]>('all');
 
-	function selectTab(next: 'all' | 'inspect') {
+	function selectTab(next: (typeof TABS)[number]) {
 		tab = next;
-		const url = new URL(page.url);
-		if (next === 'all') url.searchParams.delete('tab');
-		else url.searchParams.set('tab', next);
-		replaceState(url, page.state);
+		openTab(tabHref(page.url, next, TABS));
 	}
 
+	// Follow the address: the tab it was opened on, and Back/Forward between tabs.
+	$effect(() => {
+		tab = currentTab(TABS);
+	});
+
 	onMount(async () => {
-		if (new URL(location.href).searchParams.get('tab') === 'inspect') tab = 'inspect';
 		// The overview cards are required; the list is best-effort (it is empty/absent until
 		// health data has been collected) and must not take the whole page down with it.
 		const [overviewResult, listResult] = await Promise.allSettled([

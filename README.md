@@ -124,12 +124,26 @@ pixi run lint
 ### Fetching live site data for local testing
 
 The web app and its tests need the JSON data that `generate site-data` produces. You don't have
-to build it yourself: the deployed site publishes its data next to the pages, and
-`fetch site-data` downloads it from there.
+to collect its inputs yourself: every `update.yml` run uploads them all (recipe cache,
+maintainers, graphs, download stats, health, ...) as one `recipe_cache.tar.gz` in its
+`recipe-cache` artifact, the same archive `pages.yml` deploys the site from. `fetch site-data`
+downloads the newest one and extracts it into the repository root, and `generate site-data`
+then builds `web/static/data/` from it. One task does both:
 
 ```sh
-pixi run fetch-site-data
+pixi run site-data
 ```
+
+Or step by step:
+
+```sh
+pixi run fetch-site-data       # download + extract the latest artifact into the repository root
+pixi run generate-site-data    # build web/static/data/ from it
+```
+
+GitHub only lets you download Actions artifacts with a token, even from public repositories.
+`fetch site-data` uses `--token`, else `GITHUB_TOKEN` or `GH_TOKEN`, else `gh auth token`, so
+being logged in with the GitHub CLI is enough.
 
 The command asks which GitHub repository to fetch from (`OWNER/NAME`), because you may run the
 workflows in your own copy of this repository. Skip the prompt with `--repo` or by setting
@@ -137,22 +151,13 @@ workflows in your own copy of this repository. Skip the prompt with `--repo` or 
 
 ```sh
 pixi run fetch-site-data --repo your-user/feedstock-maintainers
-FSM_SITE_REPO=your-user/feedstock-maintainers pixi run fetch-site-data
+FSM_SITE_REPO=your-user/feedstock-maintainers pixi run site-data
 ```
 
-Useful options (see `fsm fetch site-data --help`):
-
-| Option | Meaning |
-| --- | --- |
-| `--base-url URL` | Fetch from a custom domain instead of `https://OWNER.github.io/NAME/`. |
-| `--output-dir DIR` | Where to write the data (default `web/static/data`). |
-| `--maintainers N`, `--packages N` | How many of the most popular profiles to fetch (default 50 each; anything the overview pages link to is always included). |
-| `--all` | Fetch every profile. This is roughly 170 MB in ~40k files, so it is slow. |
-
-The repository needs GitHub Pages enabled and a successful `pages.yml` run, since that is what
-publishes the data. By default only a sample of the profiles is fetched, along with matching
-`maintainers/index.json` and `packages/index.json` files so that `pnpm build` prerenders exactly
-what was fetched.
+Artifacts are kept for one day, so the repository needs a recent successful `update.yml` (or
+`cold-start.yml`) run. Use `--dest DIR` to extract somewhere other than the current directory.
+`generate site-data` writes the full dataset (every maintainer and package profile), so
+`pnpm build` prerenders the whole site, just like the deployed one.
 
 ### Running the web app
 
@@ -185,8 +190,8 @@ pnpm test        # Vitest unit tests for the modules in src/lib
 pnpm test:e2e    # Playwright end-to-end tests against the production build
 ```
 
-The end-to-end tests always run against **live data**: run `pixi run fetch-site-data` first (the
-tests refuse to start without it). They read the fetched JSON to work out what each page should
+The end-to-end tests always run against **live data**: run `pixi run site-data` first (the tests
+refuse to start without it). They read the fetched JSON to work out what each page should
 show, instead of hard-coding numbers, so they keep working as the dataset changes. Requests to
 anything other than the local preview server are blocked, so the tests don't depend on GitHub
 avatars or the conda repodata the package page queries. The first run needs
