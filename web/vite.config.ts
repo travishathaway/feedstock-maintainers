@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
@@ -32,6 +33,12 @@ export default defineConfig({
 			adapter: adapter({ pages: 'build', assets: 'build', fallback: undefined, strict: true })
 		})
 	],
+	// Unit tests for the pure modules in src/lib. The browser-driven tests in e2e/ are run by
+	// Playwright (`pnpm test:e2e`), not Vitest.
+	test: {
+		include: ['src/**/*.test.ts'],
+		environment: 'node'
+	},
 	ssr: {
 		// svelte-chartjs ships its component as raw, uncompiled .svelte source (the standard
 		// approach for Svelte libraries) and expects the consuming app's Svelte plugin to compile

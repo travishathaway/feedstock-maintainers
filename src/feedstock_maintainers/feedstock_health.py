@@ -29,7 +29,7 @@ conda-forge-warning#2) and are deliberate:
 from __future__ import annotations
 
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 TIER_ACTIVE = "active"
@@ -156,7 +156,7 @@ def _parse(timestamp: str | None) -> datetime | None:
     if not timestamp:
         return None
     parsed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 def last_activity(*timestamps: str | None) -> str | None:
@@ -243,7 +243,7 @@ def build_feedstock_health(
     `activity` is `feedstock-activity.json`'s `"feedstocks"` sub-object; `feedstock_exposure` maps
     feedstock -> `{"transitive_dependents", "transitive_only_ratio"}` (max across its packages).
     """
-    as_of = as_of or datetime.now(timezone.utc)
+    as_of = as_of or datetime.now(UTC)
     feedstocks: dict[str, Any] = {}
     for name, fs_signals in signals.items():
         if fs_signals.get("archived"):

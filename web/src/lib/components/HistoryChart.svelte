@@ -8,7 +8,8 @@
 		LineElement,
 		Tooltip,
 		Legend,
-		Filler
+		Filler,
+		type ChartOptions
 	} from 'chart.js';
 	import { readCssColor } from '$lib/color';
 
@@ -60,7 +61,8 @@
 		]
 	});
 
-	const options = {
+	// Typed so the tick callback's `this` (the scale) and parameters are inferred.
+	const options: ChartOptions<'line'> = {
 		responsive: true,
 		maintainAspectRatio: false,
 		plugins: {
@@ -71,7 +73,7 @@
 			x: {
 			    ticks: {
                     callback: function(val, index) {
-                        let date = new Date(Date.parse(this.getLabelForValue(val)));
+                        let date = new Date(Date.parse(this.getLabelForValue(Number(val))));
 
                         if ( date.getMonth() === 0 ) {
                            return date.getFullYear();

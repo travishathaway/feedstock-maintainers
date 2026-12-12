@@ -1,10 +1,10 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from feedstock_maintainers import feedstock_health as fh
 
-NOW = datetime(2026, 10, 8, tzinfo=timezone.utc)
+NOW = datetime(2026, 10, 8, tzinfo=UTC)
 
 
 def _ago(days: int) -> str:
