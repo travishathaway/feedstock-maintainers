@@ -210,7 +210,9 @@ def test_cli_prompts_for_the_repository(tmp_path, patched_client):
     assert result.exit_code == 0, result.output
     assert "GitHub repository" in result.output
     assert "from run 1" in result.output
-    assert "generate-site-data" in result.output
+    # Rich wraps at the terminal width (and the tmp path length varies), so compare with
+    # whitespace collapsed rather than depending on where the line breaks fall.
+    assert "fsm generate site-data" in " ".join(result.output.split())
     assert (tmp_path / "maintainers.json").exists()
 
 
