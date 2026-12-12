@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -1211,6 +1212,7 @@ def generate_site_data(
     maintainer with a GitHub profile, and --output-dir/packages/index.json plus one
     --output-dir/packages/<name>.json per package (each carrying a link to its feedstock(s) on
     GitHub, plus --license-file's declared license when known). Also copies
+    --maintainer-graph-file (as maintainer-graph.json, read by the graph page),
     --maintainer-history-file, --feedstock-count-history-file, and --maintainer-countries-file
     into --output-dir unchanged (they're independently-maintained artifacts, not derived here --
     see `generate maintainer-history-append`/`generate feedstock-count-append`/`generate
@@ -1280,9 +1282,10 @@ def generate_site_data(
     console.print(f"Writing {len(maintainer_info_data)} maintainer profile(s)...")
     maintainer_logins = []
     feedstock_counts: dict[str, int] = {}
+    normalized_downloads = normalize_package_downloads(package_downloads_data)
     priority = build_feedstock_priority(
         package_names_data,
-        normalize_package_downloads(package_downloads_data),
+        normalized_downloads,
         {record["name"]: record for record in transitive_dependencies_data},
     )
     for login, profile in build_maintainer_profiles(
@@ -1292,6 +1295,10 @@ def generate_site_data(
         package_names_data,
         open_prs_by_feedstock,
         priority,
+        feedstock_activity=feedstock_activity_data,
+        feedstock_health=feedstock_health_data.get("feedstocks", {}),
+        listed_counts=listed_counts_data,
+        normalized_package_downloads=normalized_downloads,
     ):
         profile["open_prs_fetched_at"] = open_prs_data.get("fetched_at")
         maintainer_logins.append(login)
@@ -1347,6 +1354,8 @@ def generate_site_data(
         feedstock_count_history_file, output_dir / "feedstock-count-history.json", console
     )
     _copy_if_exists(maintainer_countries_file, output_dir / "maintainer-countries.json", console)
+    # The collaboration graph page fetches the full graph as-is.
+    shutil.copyfile(maintainer_graph_file, output_dir / "maintainer-graph.json")
 
     console.print(
         f"[green]Done.[/] Site data written to {output_dir} "

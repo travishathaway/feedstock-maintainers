@@ -56,6 +56,9 @@ importers:
       svelte-chartjs:
         specifier: ^4.0.1
         version: 4.0.1(chart.js@4.5.1)(svelte@5.56.10)
+      svelte-multiselect:
+        specifier: ^11.8.0
+        version: 11.8.0(svelte@5.56.10)(vite@8.2.2(@types/node@22.20.4)(sass@1.104.1)(yaml@2.9.1))
       tom-select:
         specifier: ^2.6.2
         version: 2.6.2
@@ -1235,6 +1238,18 @@ packages:
     peerDependencies:
       svelte: ^4.0.0 || ^5.0.0-next.0
       typescript: ^5.0.0 || ^6.0.0
+
+  svelte-multiselect@11.8.0:
+    resolution: {integrity: sha512-B+y6UPZCB9/EWk9a0kxBkN4Z05bMj8g10N2RK6CNLrkRDD2iS1hLs1jJTWuQUDSbUofNChLk6kqx9nSrs8xzwQ==}
+    peerDependencies:
+      '@wooorm/starry-night': ^3.0.0
+      svelte: ^5.48.0
+      vite: ^8.0.0
+    peerDependenciesMeta:
+      '@wooorm/starry-night':
+        optional: true
+      vite:
+        optional: true
 
   svelte@5.56.10:
     resolution: {integrity: sha512-Lcxbj8I/KAbpY+VjtY4ENQBV0dDCipfGAhqb51XQZ67CIQqXgsv/8dPkbILaj4Fb6/b6JAEM/PIVbILXgDQy2g==}
@@ -2458,6 +2473,12 @@ snapshots:
       typescript: 6.0.3
     transitivePeerDependencies:
       - picomatch
+
+  svelte-multiselect@11.8.0(svelte@5.56.10)(vite@8.2.2(@types/node@22.20.4)(sass@1.104.1)(yaml@2.9.1)):
+    dependencies:
+      svelte: 5.56.10
+    optionalDependencies:
+      vite: 8.2.2(@types/node@22.20.4)(sass@1.104.1)(yaml@2.9.1)
 
   svelte@5.56.10:
     dependencies:

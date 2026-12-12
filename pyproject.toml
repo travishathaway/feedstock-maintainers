@@ -78,6 +78,8 @@ generate-package-maintainers = "feedstock-maintainers generate package-maintaine
 generate-maintainer-coverage = "feedstock-maintainers generate maintainer-coverage"
 fetch-site-data = "feedstock-maintainers fetch site-data"
 generate-site-data = "feedstock-maintainers generate site-data"
+# Download the latest update.yml artifact, then build web/static/data/ from it.
+site-data = { cmd = "feedstock-maintainers generate site-data", depends-on = ["fetch-site-data"] }
 
 [tool.pixi.feature.dev.tasks]
 test = "pytest"

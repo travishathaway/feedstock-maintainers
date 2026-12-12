@@ -66,11 +66,13 @@ looks different on two pages):
 
 from __future__ import annotations
 
+import bisect
+import math
 import re
 import statistics
 import urllib.parse
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from typing import Any
 
 _TOP_MAINTAINERS_LIMIT = 10
@@ -536,6 +538,224 @@ def open_prs_for_feedstocks(
     return rows
 
 
+HEALTH_TIERS = ("active", "quiet", "needs_attention", "exempt")
+
+# (label, lowest, highest-or-None) buckets for a maintainer's "maintainers per feedstock" chart.
+_MAINTAINER_COUNT_BUCKETS: tuple[tuple[str, int, int | None], ...] = (
+    ("1", 1, 1),
+    ("2", 2, 2),
+    ("3", 3, 3),
+    ("4-5", 4, 5),
+    ("6+", 6, None),
+)
+_DOWNLOADS_SERIES_MONTHS = 12
+
+
+def build_feedstock_summary(
+    maintainers: dict[str, list[str]],
+    package_names: dict[str, list[str]],
+    priority: Callable[[str], dict[str, Any]],
+    listed_counts: dict[str, int] | None = None,
+    feedstock_health: dict[str, dict] | None = None,
+    open_prs_by_feedstock: dict[str, list[dict]] | None = None,
+) -> Callable[[str], dict[str, Any]]:
+    """Return a memoized `feedstock -> row` lookup for the "Feedstocks" table on maintainer
+    profiles. Rows hold nothing specific to one maintainer, so a feedstock shared by many people
+    is summarised only once.
+
+    Every optional source keeps the "not collected" `None` distinct from a real zero:
+    `open_pr_count` is `None` without an open-PR snapshot, and the `health_*`/`last_activity_at`
+    fields are `None` for a feedstock outside the health tier. `maintainer_count` counts people
+    the same way package pages do (see `listed_maintainer_count`)."""
+    cache: dict[str, dict[str, Any]] = {}
+
+    def lookup(feedstock: str) -> dict[str, Any]:
+        if feedstock not in cache:
+            health = (feedstock_health or {}).get(feedstock)
+            cache[feedstock] = {
+                "name": feedstock,
+                "packages": sorted(
+                    name
+                    for name in package_names.get(feedstock) or [feedstock]
+                    if not is_ignored_package(name)
+                ),
+                "maintainer_count": listed_maintainer_count(
+                    maintainers.get(feedstock, []), [feedstock], listed_counts
+                ),
+                **priority(feedstock),
+                "open_pr_count": (
+                    len(open_prs_by_feedstock.get(feedstock, []))
+                    if open_prs_by_feedstock is not None
+                    else None
+                ),
+                "health_score": health["score"] if health else None,
+                "health_tier": health["tier"] if health else None,
+                "last_activity_at": health.get("last_activity_at") if health else None,
+            }
+        return cache[feedstock]
+
+    return lookup
+
+
+def activity_months(feedstock_activity: dict[str, dict] | None) -> list[str]:
+    """Every "YYYY-MM" month that appears in any feedstock's activity window, sorted -- the
+    x-axis for a maintainer's monthly activity chart, so quiet months show up as zeros."""
+    months: set[str] = set()
+    for record in (feedstock_activity or {}).values():
+        for activity in record.get("active_maintainers", {}).values():
+            months.update(activity.get("monthly", {}))
+    return sorted(months)
+
+
+def feedstock_count_percentiles(counts: Iterable[int]) -> Callable[[int], float]:
+    """Return `count -> share of maintainers (0-100, one decimal, floored) maintaining strictly
+    fewer feedstocks`, i.e. "maintains more feedstocks than N% of maintainers"."""
+    ordered = sorted(counts)
+
+    def percentile(count: int) -> float:
+        if not ordered:
+            return 0.0
+        # Floored, never rounded: the busiest maintainer beats everyone *else*, not 100%.
+        return math.floor(bisect.bisect_left(ordered, count) / len(ordered) * 1000) / 10
+
+    return percentile
+
+
+def _login_activity(
+    feedstock: str, login: str, feedstock_activity: dict[str, dict] | None
+) -> dict[str, Any] | None:
+    """`login`'s activity record on `feedstock`, an empty one when the feedstock is tracked but
+    they weren't active, or `None` when the feedstock has no activity data at all."""
+    record = (feedstock_activity or {}).get(feedstock)
+    if record is None:
+        return None
+    return record.get("active_maintainers", {}).get(login) or {"total_events": 0, "monthly": {}}
+
+
+def _feedstock_series(
+    monthly_by_feedstock: Mapping[str, Mapping[str, int]], months: list[str]
+) -> list[dict[str, Any]]:
+    """Every feedstock with something in `months`, largest total first (name breaking ties),
+    each with one value per month -- the options a profile's monthly charts can compare.
+    Feedstocks with nothing in the window (no downloads, or no PR events) are left out: there
+    is nothing of theirs to compare."""
+    totals = {
+        feedstock: sum(monthly.get(month, 0) for month in months)
+        for feedstock, monthly in monthly_by_feedstock.items()
+    }
+    return [
+        {"feedstock": fs, "monthly": [monthly_by_feedstock[fs].get(month, 0) for month in months]}
+        for fs in sorted(totals, key=lambda fs: (-totals[fs], fs))
+        if totals[fs] > 0
+    ]
+
+
+def _downloads_by_feedstock(
+    rows: list[dict[str, Any]], normalized_package_downloads: dict[str, dict[str, int]]
+) -> dict[str, Counter[str]]:
+    """Monthly downloads per feedstock, crediting each package to one feedstock only: the
+    one with the most downloads among those that build it (name breaking ties). The series then
+    add up to the deduplicated combined total, as a stacked chart needs."""
+
+    def package_months(name: str) -> dict[str, int]:
+        return lookup_package_downloads(normalized_package_downloads, name)
+
+    raw_totals = {
+        row["name"]: sum(sum(package_months(pkg).values()) for pkg in row["packages"])
+        for row in rows
+    }
+    claimed: set[str] = set()
+    result: dict[str, Counter[str]] = {}
+    for row in sorted(rows, key=lambda row: (-raw_totals[row["name"]], row["name"])):
+        monthly: Counter[str] = Counter()
+        for pkg in row["packages"]:
+            if pkg not in claimed:
+                claimed.add(pkg)
+                monthly.update(package_months(pkg))
+        result[row["name"]] = monthly
+    return result
+
+
+def build_maintainer_stats(
+    rows: list[dict[str, Any]],
+    login_activity: list[dict[str, Any] | None],
+    packages: Iterable[str],
+    normalized_package_downloads: dict[str, dict[str, int]] | None,
+    months: list[str],
+    feedstock_count_percentile: float | None,
+) -> dict[str, Any]:
+    """Aggregate a maintainer's feedstock rows (see `build_feedstock_summary`) into the charts and
+    headline numbers of their profile. `login_activity[i]` is their activity on `rows[i]` (see
+    `_login_activity`); `months` is the activity chart's x-axis (see `activity_months`).
+
+    Downloads are summed per *package*, not per feedstock, so a package built by two of their
+    feedstocks isn't counted twice. `downloads_by_feedstock` and `activity_by_feedstock` split
+    the two monthly series by feedstock (see `_feedstock_series`), aligned with
+    `downloads_monthly` and `activity_monthly` month by month."""
+    monthly_downloads: Counter[str] = Counter()
+    if normalized_package_downloads is not None:
+        for name in packages:
+            monthly_downloads.update(lookup_package_downloads(normalized_package_downloads, name))
+    download_months = sorted(monthly_downloads)[-_DOWNLOADS_SERIES_MONTHS:]
+    downloads_monthly = [
+        {"month": month, "downloads": monthly_downloads[month]} for month in download_months
+    ]
+    downloads_by_feedstock = (
+        _feedstock_series(
+            _downloads_by_feedstock(rows, normalized_package_downloads), download_months
+        )
+        if normalized_package_downloads is not None
+        else []
+    )
+
+    tracked = [activity for activity in login_activity if activity is not None]
+    monthly_events: Counter[str] = Counter()
+    for activity in tracked:
+        monthly_events.update(activity.get("monthly", {}))
+    activity_by_feedstock = _feedstock_series(
+        {
+            row["name"]: activity.get("monthly", {})
+            for row, activity in zip(rows, login_activity, strict=True)
+            if activity is not None
+        },
+        months,
+    )
+
+    tier_counts = dict.fromkeys(HEALTH_TIERS, 0) | {"not_scored": 0}
+    for row in rows:
+        tier_counts[row["health_tier"] or "not_scored"] += 1
+
+    buckets = []
+    for label, low, high in _MAINTAINER_COUNT_BUCKETS:
+        count = sum(
+            1
+            for row in rows
+            if max(row["maintainer_count"], 1) >= low
+            and (high is None or max(row["maintainer_count"], 1) <= high)
+        )
+        buckets.append({"label": label, "count": count})
+
+    return {
+        "downloads_last_month_total": downloads_monthly[-1]["downloads"]
+        if downloads_monthly
+        else 0,
+        "downloads_monthly": downloads_monthly,
+        "downloads_by_feedstock": downloads_by_feedstock,
+        "activity_monthly": (
+            [{"month": month, "events": monthly_events[month]} for month in months]
+            if tracked
+            else []
+        ),
+        "activity_by_feedstock": activity_by_feedstock,
+        "tracked_feedstock_count": len(tracked),
+        "active_feedstock_count": sum(1 for activity in tracked if activity["total_events"] > 0),
+        "sole_maintainer_count": sum(1 for row in rows if row["maintainer_count"] == 1),
+        "health_tier_counts": tier_counts,
+        "maintainer_count_buckets": buckets,
+        "feedstock_count_percentile": feedstock_count_percentile,
+    }
+
+
 def build_maintainer_profile(
     login: str,
     maintainer_info: dict[str, dict],
@@ -544,19 +764,48 @@ def build_maintainer_profile(
     maintainer_graph_adjacency: dict[str, list[tuple[str, int]]],
     open_prs_by_feedstock: dict[str, list[dict]] | None = None,
     priority: Callable[[str], dict[str, Any]] | None = None,
+    *,
+    feedstock_summary: Callable[[str], dict[str, Any]] | None = None,
+    feedstock_activity: dict[str, dict] | None = None,
+    normalized_package_downloads: dict[str, dict[str, int]] | None = None,
+    months: list[str] | None = None,
+    feedstock_count_percentile: float | None = None,
 ) -> dict[str, Any]:
     """Build one `maintainers/<login>.json` payload. `login` must be a key of `maintainer_info`.
 
     `open_prs_by_feedstock` is the `"feedstocks"` sub-object of `open-prs.json`; when it is
     `None` (no snapshot available) the profile's `open_prs` is `None` too, distinct from `[]`
-    (snapshot taken, nothing open). `priority` is a `build_feedstock_priority` lookup."""
+    (snapshot taken, nothing open). `priority` is a `build_feedstock_priority` lookup.
+
+    `feedstock_summary` (see `build_feedstock_summary`) supplies the `feedstocks` table rows;
+    without one, rows carry only package names and priority stats (maintainer counts are then 0,
+    so `build_maintainer_profiles` always passes one). Each row gains `activity_events`, this
+    maintainer's merged-PR events on it in the activity window (`None` when the feedstock isn't
+    tracked). See `build_maintainer_stats` for the remaining arguments and the `stats` block."""
     info = maintainer_info[login]
     feedstocks = maintained_feedstocks.get(login, [])
+    priority = priority or _no_priority
+    summary = feedstock_summary or build_feedstock_summary({}, package_names, priority)
 
     packages: set[str] = set()
     for feedstock in feedstocks:
         effective_names = package_names.get(feedstock) or [feedstock]
         packages.update(name for name in effective_names if not is_ignored_package(name))
+
+    login_activity = [_login_activity(fs, login, feedstock_activity) for fs in feedstocks]
+    rows = [
+        {**summary(fs), "activity_events": activity["total_events"] if activity else None}
+        for fs, activity in zip(feedstocks, login_activity, strict=True)
+    ]
+    stats = build_maintainer_stats(
+        rows,
+        login_activity,
+        packages,
+        normalized_package_downloads,
+        months or [],
+        feedstock_count_percentile,
+    )
+    rows.sort(key=lambda row: (-row["downloads_last_month"], row["name"]))
 
     edges = sorted(
         maintainer_graph_adjacency.get(login, []),
@@ -591,10 +840,12 @@ def build_maintainer_profile(
         "most_shared_with": most_shared_with,
         "ego_network": ego_network,
         "open_prs": (
-            open_prs_for_feedstocks(feedstocks, open_prs_by_feedstock, priority or _no_priority)
+            open_prs_for_feedstocks(feedstocks, open_prs_by_feedstock, priority)
             if open_prs_by_feedstock is not None
             else None
         ),
+        "feedstocks": rows,
+        "stats": stats,
     }
 
 
@@ -609,13 +860,35 @@ def build_maintainer_profiles(
     package_names: dict[str, list[str]],
     open_prs_by_feedstock: dict[str, list[dict]] | None = None,
     priority: Callable[[str], dict[str, Any]] | None = None,
+    *,
+    feedstock_activity: dict[str, dict] | None = None,
+    feedstock_health: dict[str, dict] | None = None,
+    listed_counts: dict[str, int] | None = None,
+    normalized_package_downloads: dict[str, dict[str, int]] | None = None,
 ) -> Iterator[tuple[str, dict[str, Any]]]:
     """Yield `(login, profile)` for every login in `maintainer_info` (sorted), the authoritative
     "has a profile" set -- i.e. exactly the logins `maintainers/index.json` should list.
-    See `build_maintainer_profile` for `open_prs_by_feedstock`/`priority`.
+    See `build_maintainer_profile` for `open_prs_by_feedstock`/`priority`. The keyword-only
+    sources are all optional and feed the `feedstocks` rows and `stats` block:
+    `feedstock_activity`/`feedstock_health` are the `"feedstocks"` sub-objects of their JSON
+    files, `listed_counts` adds team members to head counts, and `normalized_package_downloads`
+    (see `normalize_package_downloads`) drives the combined downloads series.
     """
     maintained_feedstocks = build_maintainer_feedstocks_index(maintainers)
     adjacency = _maintainer_graph_adjacency(maintainer_graph)
+    priority = priority or _no_priority
+    summary = build_feedstock_summary(
+        maintainers,
+        package_names,
+        priority,
+        listed_counts,
+        feedstock_health,
+        open_prs_by_feedstock,
+    )
+    months = activity_months(feedstock_activity)
+    percentile = feedstock_count_percentiles(
+        len(maintained_feedstocks.get(login, [])) for login in maintainer_info
+    )
     for login in sorted(maintainer_info):
         yield (
             login,
@@ -627,6 +900,11 @@ def build_maintainer_profiles(
                 adjacency,
                 open_prs_by_feedstock,
                 priority,
+                feedstock_summary=summary,
+                feedstock_activity=feedstock_activity,
+                normalized_package_downloads=normalized_package_downloads,
+                months=months,
+                feedstock_count_percentile=percentile(len(maintained_feedstocks.get(login, []))),
             ),
         )
 

@@ -94,6 +94,23 @@ test.describe('tabs', () => {
 		await expect(page.getByRole('heading', { name: 'Browse packages' })).toBeVisible();
 	});
 
+	test('Back and Forward move between tabs', async ({ page }) => {
+		await page.goto('/packages');
+		const all = page.getByRole('button', { name: 'All', exact: true });
+		const inspect = page.getByRole('button', { name: 'Inspect', exact: true });
+		await inspect.click();
+		await expect(page).toHaveURL(/\/packages\?tab=inspect$/);
+
+		await page.goBack();
+		await expect(page).toHaveURL(/\/packages$/);
+		await expect(all).toHaveClass(/active/);
+		await expect(page.getByRole('heading', { name: 'Browse packages' })).toBeVisible();
+
+		await page.goForward();
+		await expect(inspect).toHaveClass(/active/);
+		await expect(page.getByText('Solve your own environment')).toBeVisible();
+	});
+
 	test('?tab=inspect opens the environment inspector directly', async ({ page }) => {
 		test.skip(!list, 'the inspector needs health data');
 		await page.goto('/packages?tab=inspect');

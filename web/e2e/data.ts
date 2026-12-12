@@ -1,4 +1,4 @@
-// Reads the live site data that `fsm fetch site-data` put in static/data, so tests derive their
+// Reads the live site data that `pixi run site-data` put in static/data, so tests derive their
 // expectations from the very data the site is rendering instead of hard-coding numbers.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';

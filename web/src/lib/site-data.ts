@@ -89,6 +89,57 @@ export interface MaintainerProfile {
 	open_prs?: MaintainerOpenPr[] | null;
 	// When the open PR snapshot was taken (ISO 8601), or null without one.
 	open_prs_fetched_at?: string | null;
+	// One row per maintained feedstock, most downloaded first, and their aggregates. Optional so
+	// profiles generated before these fields existed still load.
+	feedstocks?: MaintainerFeedstockRow[];
+	stats?: MaintainerStats;
+}
+
+export interface MaintainerFeedstockRow {
+	name: string;
+	// Packages the feedstock builds (each has a /packages/<name> page).
+	packages: string[];
+	// People listed on the recipe, team members included as a head count.
+	maintainer_count: number;
+	// Latest month's downloads, summed over the feedstock's packages.
+	downloads_last_month: number;
+	dependent_feedstock_count: number | null;
+	// null without an open-PR snapshot.
+	open_pr_count: number | null;
+	// null outside the (popularity-thresholded) health tier -- "not scored", not unhealthy.
+	health_score: number | null;
+	health_tier: HealthTier | null;
+	last_activity_at: string | null;
+	// This maintainer's merged-PR events (authored, merged or approved) in the trailing 12 months;
+	// null when the feedstock's activity isn't tracked.
+	activity_events: number | null;
+}
+
+// One feedstock's share of a monthly series, one value per month of that series.
+export interface FeedstockMonthlySeries {
+	feedstock: string;
+	monthly: number[];
+}
+
+export interface MaintainerStats {
+	// Combined over every package they maintain (each package counted once).
+	downloads_last_month_total: number;
+	downloads_monthly: DownloadsMonthlyPoint[];
+	// Empty when none of their feedstocks has activity data.
+	activity_monthly: { month: string; events: number }[];
+	// The top (up to 5) feedstocks' shares of downloads_monthly and activity_monthly, largest
+	// first; what they leave of each month's total is "all others". Each package's downloads are
+	// credited to one feedstock, so the shares never exceed the total. Absent from profiles
+	// generated before the split existed.
+	downloads_by_feedstock?: FeedstockMonthlySeries[];
+	activity_by_feedstock?: FeedstockMonthlySeries[];
+	tracked_feedstock_count: number;
+	active_feedstock_count: number;
+	sole_maintainer_count: number;
+	health_tier_counts: Record<HealthTier | 'not_scored', number>;
+	maintainer_count_buckets: { label: string; count: number }[];
+	// Share of maintainers (0-100) maintaining strictly fewer feedstocks.
+	feedstock_count_percentile: number | null;
 }
 
 export type OpenPrKind = 'human' | 'draft' | 'version_update' | 'migration' | 'bot_other';

@@ -2,6 +2,7 @@
 	import { formatRelativeTime } from '$lib/health';
 	import { formatNumber } from '$lib/format';
 	import { scoreText } from '$lib/search';
+	import { readParams, writeParams } from '$lib/url-state';
 	import type { CiStatus, MaintainerOpenPr, OpenPrKind } from '$lib/site-data';
 
 	let {
@@ -55,10 +56,22 @@
 		{ id: 'oldest', label: 'Oldest first', specs: [{ key: 'created_at', dir: 1 }] }
 	];
 
-	let query = $state('');
-	let kind = $state<OpenPrKind | 'all'>('all');
-	let ci = $state<CiStatus | 'none' | 'all'>('all');
-	let sortId = $state('downloads');
+	// Every filter is deep-linkable, e.g. `?tab=prs&kind=human&ci=failure`.
+	const PARAM_DEFAULTS = { q: '', kind: 'all', ci: 'all', sort: 'downloads' };
+	const initial = readParams(PARAM_DEFAULTS, {
+		kind: ['all', ...Object.keys(KIND_LABELS)],
+		ci: ['all', 'none', ...Object.keys(CI_LABELS)],
+		sort: SORT_PRESETS.map((preset) => preset.id)
+	});
+
+	let query = $state(initial.q);
+	let kind = $state(initial.kind as OpenPrKind | 'all');
+	let ci = $state(initial.ci as CiStatus | 'none' | 'all');
+	let sortId = $state(initial.sort);
+
+	$effect(() => {
+		writeParams({ q: query, kind, ci, sort: sortId }, PARAM_DEFAULTS);
+	});
 	let visible = $state(PAGE_SIZE);
 
 	function sortValue(pr: MaintainerOpenPr, key: SortKey): number | null {

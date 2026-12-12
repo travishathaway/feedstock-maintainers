@@ -1572,118 +1572,76 @@ def fetch_team_members(
     "--repo",
     envvar="FSM_SITE_REPO",
     default=None,
-    help="GitHub repository (OWNER/NAME) whose deployed site to fetch data from. Prompted for "
-    "when omitted. Also read from the FSM_SITE_REPO environment variable.",
+    help="GitHub repository (OWNER/NAME) whose latest `recipe-cache` artifact to download. "
+    "Prompted for when omitted. Also read from the FSM_SITE_REPO environment variable.",
 )
 @click.option(
-    "--base-url",
+    "--token",
     default=None,
-    help="Override the site URL, which is otherwise derived from --repo as "
-    "https://OWNER.github.io/NAME/. Use this for a custom domain.",
+    help="GitHub token used to download the artifact (required by GitHub even for public "
+    "repositories). Defaults to $GITHUB_TOKEN, then $GH_TOKEN, then `gh auth token`.",
 )
 @click.option(
-    "--output-dir",
-    "-o",
+    "--dest",
     type=click.Path(path_type=Path, file_okay=False),
-    default=Path("web/static/data"),
+    default=Path("."),
     show_default=True,
-    help="Directory to write the site data to.",
+    help="Directory to extract the archive into (the repository root, where `generate "
+    "site-data` looks for its inputs by default).",
 )
-@click.option(
-    "--maintainers",
-    "max_maintainers",
-    type=click.IntRange(min=0),
-    default=50,
-    show_default=True,
-    help="Number of most popular maintainer profiles to fetch (plus any the overview pages "
-    "link to).",
-)
-@click.option(
-    "--packages",
-    "max_packages",
-    type=click.IntRange(min=0),
-    default=50,
-    show_default=True,
-    help="Number of most popular package profiles to fetch (plus any the overview pages link to).",
-)
-@click.option(
-    "--all",
-    "fetch_all",
-    is_flag=True,
-    default=False,
-    help="Fetch every maintainer and package profile instead of a sample. This is roughly "
-    "170 MB across ~40k files.",
-)
-@click.option(
-    "--concurrency",
-    type=click.IntRange(min=1),
-    default=16,
-    show_default=True,
-    help="Number of concurrent downloads.",
-)
-def fetch_site_data(
-    repo: str | None,
-    base_url: str | None,
-    output_dir: Path,
-    max_maintainers: int,
-    max_packages: int,
-    fetch_all: bool,
-    concurrency: int,
-) -> None:
-    """Download the latest deployed site data, for running the web app or its tests locally.
+def fetch_site_data(repo: str | None, token: str | None, dest: Path) -> None:
+    """Download the inputs for `generate site-data` from the latest `update.yml` run.
 
-    The site is published to GitHub Pages together with its JSON data, so this pulls the live
-    dataset from there rather than regenerating it. By default only a sample of the profiles is
-    fetched (the most popular ones and everything the overview pages link to), which is enough
-    to browse and test the whole site; pass --all for everything.
+    Finds the newest successful `update.yml` (or `cold-start.yml`) run that still has a
+    `recipe-cache` artifact, downloads it and extracts its `recipe_cache.tar.gz` into --dest,
+    the same archive `pages.yml` deploys the site from. Run `generate site-data` afterwards
+    to build web/static/data/. Artifacts are kept for one day.
     """
     console = Console()
     try:
-        if base_url is None:
-            if repo is None:
-                repo = click.prompt(
-                    "GitHub repository to fetch site data from (OWNER/NAME)",
-                    default=site_fetch.DEFAULT_REPO,
-                )
-            base_url = site_fetch.default_base_url(repo)
-        elif repo is not None:
-            site_fetch.parse_repo(repo)
-
-        if fetch_all:
-            console.print("[yellow]--all:[/] fetching every profile, this is large and slow.")
-        console.print(f"Fetching site data from {base_url} into {output_dir}")
+        if repo is None:
+            repo = click.prompt(
+                "GitHub repository to fetch the recipe-cache artifact from (OWNER/NAME)",
+                default=site_fetch.DEFAULT_REPO,
+            )
+        site_fetch.parse_repo(repo)
+        resolved_token = site_fetch.resolve_token(token)
+        console.print(f"Looking for the latest '{site_fetch.ARTIFACT_NAME}' artifact in {repo}")
 
         with Progress(
             SpinnerColumn(),
             TextColumn("[progress.description]{task.description}"),
             BarColumn(),
-            MofNCompleteColumn(),
-            TimeElapsedColumn(),
+            DownloadColumn(),
+            TransferSpeedColumn(),
+            TimeRemainingColumn(),
             console=console,
             transient=True,
         ) as progress:
-            task = progress.add_task("Downloading profiles", total=None)
+            task = progress.add_task("Downloading artifact", total=None)
 
-            def on_progress(done: int, total: int) -> None:
+            def on_found(artifact: site_fetch.ArtifactInfo) -> None:
+                progress.console.print(
+                    f"Using artifact {artifact.id} from run {artifact.run_id} "
+                    f"(created {artifact.run_created_at})"
+                )
+
+            def on_progress(done: int, total: int | None) -> None:
                 progress.update(task, completed=done, total=total)
 
             result = asyncio.run(
                 site_fetch.fetch_site_data(
-                    base_url,
-                    output_dir,
-                    max_maintainers=max_maintainers,
-                    max_packages=max_packages,
-                    fetch_all=fetch_all,
-                    concurrency=concurrency,
+                    repo,
+                    dest,
+                    token=resolved_token,
+                    on_found=on_found,
                     on_progress=on_progress,
                 )
             )
     except site_fetch.SiteFetchError as exc:
         raise click.ClickException(str(exc)) from exc
 
-    for warning in result.warnings:
-        console.print(f"[yellow]Warning:[/] {warning}")
     console.print(
-        f"Fetched {result.top_level} top-level files, {result.maintainers} maintainer profiles "
-        f"and {result.packages} package profiles into {output_dir}"
+        f"[green]Done.[/] Extracted {len(result.extracted)} entries into {dest}. "
+        "Now run `fsm generate site-data` to build web/static/data/."
     )

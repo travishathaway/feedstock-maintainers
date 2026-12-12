@@ -8,6 +8,22 @@ interface Hsl {
 	l: number;
 }
 
+/** Categorical colours for series that carry identity (e.g. one feedstock per stack segment),
+ * assigned in this fixed order and never cycled. This is the dataviz skill's reference order,
+ * which passes its colour-vision-deficiency and normal-vision separation checks for adjacent
+ * pairs; four slots sit below 3:1 against the light card surface, so charts using them must name
+ * every series in a legend (with its figures) rather than rely on colour alone. */
+export const CATEGORICAL_COLORS = [
+	'#257de0',
+	'#f47230',
+	'#00b894',
+	'#f2a600',
+	'#ee7fac',
+	'#008a17',
+	'#6a4ce2',
+	'#ec4647'
+] as const;
+
 /** Read a CSS custom property off <html>, e.g. '--bs-primary'. SSR-safe: returns `fallbackHex`
  * when `document` doesn't exist yet (see HistoryChart.svelte's readPrimaryColor, which this
  * generalizes so other components -- e.g. the country map -- can share it). */
