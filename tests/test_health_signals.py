@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from feedstock_maintainers import health_signals as hs
 
@@ -108,7 +108,7 @@ def test_build_query_aliases_each_feedstock():
 
 def test_store_should_fetch(tmp_path):
     store = hs.HealthSignalStore(tmp_path / "s.json")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     assert store.should_fetch("foo", None, False, now)
     store.record("foo", "top", {"open_issues_count": 0})
     assert not store.should_fetch("foo", None, False, now)
