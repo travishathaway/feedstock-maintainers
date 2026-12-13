@@ -561,6 +561,21 @@ def test_post_graphql_retries_transient_graphql_errors(monkeypatch):
     assert len(calls) == 2
 
 
+def test_post_graphql_retries_http_499(monkeypatch):
+    # GitHub answers 499 with an empty body when it abandons a slow query.
+    monkeypatch.setattr(act.asyncio, "sleep", _no_sleep)
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        if len(calls) == 1:
+            return httpx2.Response(499)
+        return httpx2.Response(200, json={"data": {"ok": 1}})
+
+    assert _post(handler) == {"ok": 1}
+    assert len(calls) == 2
+
+
 def test_secondary_rate_limit_without_headers_pauses_for_a_minute():
     # 403 with no Retry-After/X-RateLimit-* headers, and /rate_limit says quota remains: a
     # secondary limit, so every worker pauses for the minute-scale fallback.

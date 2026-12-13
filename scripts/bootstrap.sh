@@ -113,6 +113,9 @@ fsm generate feedstock-health \
 step "Snapshotting open pull requests"
 fsm fetch open-prs --output open-prs.json
 
+step "Snapshotting default-branch CI status"
+fsm fetch main-ci --output main-ci.json
+
 # ── History ──────────────────────────────────────────────────────────────────
 if [ "$WITH_BACKFILL" -eq 1 ]; then
   step "Backfilling maintainer history (one-off, slow)"

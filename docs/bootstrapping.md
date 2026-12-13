@@ -44,6 +44,7 @@ flowchart TD
   LC --> FH
   M --> HA[generate maintainer-history-append / feedstock-count-append]
   OP[fetch open-prs]
+  M --> MC[fetch main-ci]
 ```
 
 ## 1. Maintainer pipeline
@@ -138,6 +139,17 @@ fsm fetch open-prs
 
 `fetch open-prs` needs a token. It is independent of the tiers: one org-wide search sweep
 covers every feedstock, and `generate site-data` joins it onto each maintainer's profile.
+
+```sh
+# CI state of every feedstock's latest default-branch commit -> main-ci.json (full snapshot)
+fsm fetch main-ci
+```
+
+`fetch main-ci` needs a token (`--token`, `GITHUB_TOKEN`, `GH_TOKEN` or `gh auth login`, like
+`fetch site-data`) and `maintainers.json` (for the list of feedstocks). It covers every
+feedstock, about a thousand one-point GraphQL requests. `generate site-data` puts each
+maintainer's failing feedstocks on the "Failing builds" tab of their profile, and each feedstock's
+status in the CI column of their Feedstocks table.
 
 ## 4. History
 

@@ -3,6 +3,7 @@
 	import Avatar from '$lib/components/Avatar.svelte';
 	import BarChart from '$lib/components/BarChart.svelte';
 	import DonutChart, { type DonutSlice } from '$lib/components/DonutChart.svelte';
+	import FailingMainCi from '$lib/components/FailingMainCi.svelte';
 	import FeedstockMonthlyChart from '$lib/components/FeedstockMonthlyChart.svelte';
 	import MaintainerCollaborators from '$lib/components/MaintainerCollaborators.svelte';
 	import MaintainerFeedstocks from '$lib/components/MaintainerFeedstocks.svelte';
@@ -17,7 +18,7 @@
 
 	let { data }: PageProps = $props();
 
-	const TABS = ['overview', 'feedstocks', 'prs', 'collaborators'] as const;
+	const TABS = ['overview', 'feedstocks', 'prs', 'ci', 'collaborators'] as const;
 	type Tab = (typeof TABS)[number];
 
 	let profile = $state<MaintainerProfile | undefined>(undefined);
@@ -244,6 +245,16 @@
 						{#if profile.open_prs}
 							<span class="badge text-bg-light border ms-1">{formatNumber(profile.open_prs.length)}</span>
 						{/if}
+					{:else if id === 'ci'}
+						Failing builds
+						{#if profile.main_ci}
+							<span
+								class="badge border ms-1"
+								class:text-bg-danger={profile.main_ci.failing.length > 0}
+								class:text-bg-light={profile.main_ci.failing.length === 0}
+								>{formatNumber(profile.main_ci.failing.length)}</span
+							>
+						{/if}
 					{:else}
 						Collaborators
 						<span class="badge text-bg-light border ms-1">{formatNumber(profile.co_maintainer_count)}</span>
@@ -428,7 +439,11 @@
 		{/if}
 	{:else if tab === 'feedstocks'}
 		{#if profile.feedstocks}
-			<MaintainerFeedstocks rows={profile.feedstocks} login={profile.login} />
+			<MaintainerFeedstocks
+				rows={profile.feedstocks}
+				login={profile.login}
+				hasCiSnapshot={profile.main_ci != null}
+			/>
 		{:else}
 			<!-- Profiles generated before per-feedstock data existed only list package names. -->
 			<div class="card text-bg-light mb-4">
@@ -455,6 +470,14 @@
 		{:else}
 			<p class="text-body-secondary small">
 				No snapshot of open pull requests has been collected yet.
+			</p>
+		{/if}
+	{:else if tab === 'ci'}
+		{#if profile.main_ci}
+			<FailingMainCi mainCi={profile.main_ci} login={profile.login} />
+		{:else}
+			<p class="text-body-secondary small">
+				No snapshot of default-branch CI results has been collected yet.
 			</p>
 		{/if}
 	{:else}

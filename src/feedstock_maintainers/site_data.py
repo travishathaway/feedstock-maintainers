@@ -37,6 +37,10 @@ the already-parsed contents of the root `*.json` artifacts:
     "feedstocks": {feedstock: [{number, title, author, author_is_bot, kind, created_at,
     updated_at, ci_status}, ...]}} -- a snapshot of every open feedstock PR. Optional -- without
     it every maintainer profile's `open_prs` is `None` ("not collected"), distinct from `[]`.
+  - `main-ci.json` (as produced by `fetch main-ci`, see `main_ci.py`): {"fetched_at": ISO,
+    "feedstocks": {feedstock: {branch, sha, committed_at, ci_status}}} -- the CI state of each
+    feedstock's default-branch head commit. Optional -- without it every maintainer profile's
+    `main_ci` is `None`.
 
 Design decisions worth calling out (kept consistent across every output so the same number never
 looks different on two pages):
@@ -558,15 +562,19 @@ def build_feedstock_summary(
     listed_counts: dict[str, int] | None = None,
     feedstock_health: dict[str, dict] | None = None,
     open_prs_by_feedstock: dict[str, list[dict]] | None = None,
+    main_ci_by_feedstock: dict[str, dict] | None = None,
 ) -> Callable[[str], dict[str, Any]]:
     """Return a memoized `feedstock -> row` lookup for the "Feedstocks" table on maintainer
     profiles. Rows hold nothing specific to one maintainer, so a feedstock shared by many people
     is summarised only once.
 
     Every optional source keeps the "not collected" `None` distinct from a real zero:
-    `open_pr_count` is `None` without an open-PR snapshot, and the `health_*`/`last_activity_at`
-    fields are `None` for a feedstock outside the health tier. `maintainer_count` counts people
-    the same way package pages do (see `listed_maintainer_count`)."""
+    `open_pr_count` is `None` without an open-PR snapshot, `main_ci_status` (`"success"`,
+    `"failure"` or `"pending"`, from the `"feedstocks"` sub-object of `main-ci.json`) is `None`
+    without a CI snapshot or a CI result on the default branch's head commit, and the
+    `health_*`/`last_activity_at` fields are `None` for a feedstock outside the health tier.
+    `maintainer_count` counts people the same way package pages do (see
+    `listed_maintainer_count`)."""
     cache: dict[str, dict[str, Any]] = {}
 
     def lookup(feedstock: str) -> dict[str, Any]:
@@ -587,6 +595,9 @@ def build_feedstock_summary(
                     len(open_prs_by_feedstock.get(feedstock, []))
                     if open_prs_by_feedstock is not None
                     else None
+                ),
+                "main_ci_status": ((main_ci_by_feedstock or {}).get(feedstock) or {}).get(
+                    "ci_status"
                 ),
                 "health_score": health["score"] if health else None,
                 "health_tier": health["tier"] if health else None,
@@ -756,6 +767,28 @@ def build_maintainer_stats(
     }
 
 
+def main_ci_for_feedstocks(
+    feedstocks: Iterable[str],
+    main_ci: dict[str, Any],
+    priority: Callable[[str], dict[str, Any]],
+) -> dict[str, Any]:
+    """Summarise the default-branch CI of `feedstocks` from a `main-ci.json` payload:
+    `{"fetched_at", "checked", "failing": [row, ...]}`. `checked` counts the feedstocks that have
+    a CI result at all (a head commit with no checks says nothing either way); each failing row
+    is the feedstock's record plus its `feedstock` name and `priority` stats, sorted by name."""
+    records = main_ci.get("feedstocks") or {}
+    present = [(feedstock, records[feedstock]) for feedstock in feedstocks if feedstock in records]
+    return {
+        "fetched_at": main_ci.get("fetched_at"),
+        "checked": sum(1 for _, record in present if record.get("ci_status")),
+        "failing": [
+            {"feedstock": feedstock, **record, **priority(feedstock)}
+            for feedstock, record in sorted(present)
+            if record.get("ci_status") == "failure"
+        ],
+    }
+
+
 def build_maintainer_profile(
     login: str,
     maintainer_info: dict[str, dict],
@@ -770,6 +803,7 @@ def build_maintainer_profile(
     normalized_package_downloads: dict[str, dict[str, int]] | None = None,
     months: list[str] | None = None,
     feedstock_count_percentile: float | None = None,
+    main_ci: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build one `maintainers/<login>.json` payload. `login` must be a key of `maintainer_info`.
 
@@ -781,7 +815,10 @@ def build_maintainer_profile(
     without one, rows carry only package names and priority stats (maintainer counts are then 0,
     so `build_maintainer_profiles` always passes one). Each row gains `activity_events`, this
     maintainer's merged-PR events on it in the activity window (`None` when the feedstock isn't
-    tracked). See `build_maintainer_stats` for the remaining arguments and the `stats` block."""
+    tracked). See `build_maintainer_stats` for the remaining arguments and the `stats` block.
+
+    `main_ci` is the whole `main-ci.json` payload; without it the profile's `main_ci` is `None`
+    (see `main_ci_for_feedstocks`)."""
     info = maintainer_info[login]
     feedstocks = maintained_feedstocks.get(login, [])
     priority = priority or _no_priority
@@ -846,6 +883,7 @@ def build_maintainer_profile(
         ),
         "feedstocks": rows,
         "stats": stats,
+        "main_ci": (main_ci_for_feedstocks(feedstocks, main_ci, priority) if main_ci else None),
     }
 
 
@@ -865,11 +903,12 @@ def build_maintainer_profiles(
     feedstock_health: dict[str, dict] | None = None,
     listed_counts: dict[str, int] | None = None,
     normalized_package_downloads: dict[str, dict[str, int]] | None = None,
+    main_ci: dict[str, Any] | None = None,
 ) -> Iterator[tuple[str, dict[str, Any]]]:
     """Yield `(login, profile)` for every login in `maintainer_info` (sorted), the authoritative
     "has a profile" set -- i.e. exactly the logins `maintainers/index.json` should list.
-    See `build_maintainer_profile` for `open_prs_by_feedstock`/`priority`. The keyword-only
-    sources are all optional and feed the `feedstocks` rows and `stats` block:
+    See `build_maintainer_profile` for `open_prs_by_feedstock`/`priority`/`main_ci`. The
+    keyword-only sources are all optional and feed the `feedstocks` rows and `stats` block:
     `feedstock_activity`/`feedstock_health` are the `"feedstocks"` sub-objects of their JSON
     files, `listed_counts` adds team members to head counts, and `normalized_package_downloads`
     (see `normalize_package_downloads`) drives the combined downloads series.
@@ -884,6 +923,7 @@ def build_maintainer_profiles(
         listed_counts,
         feedstock_health,
         open_prs_by_feedstock,
+        (main_ci or {}).get("feedstocks"),
     )
     months = activity_months(feedstock_activity)
     percentile = feedstock_count_percentiles(
@@ -905,6 +945,7 @@ def build_maintainer_profiles(
                 normalized_package_downloads=normalized_package_downloads,
                 months=months,
                 feedstock_count_percentile=percentile(len(maintained_feedstocks.get(login, []))),
+                main_ci=main_ci,
             ),
         )
 
