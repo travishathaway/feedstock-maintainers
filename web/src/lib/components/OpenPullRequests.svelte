@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { formatRelativeTime } from '$lib/health';
-	import { formatNumber } from '$lib/format';
+	import { formatLocalDateTime, formatNumber } from '$lib/format';
 	import { scoreText } from '$lib/search';
 	import { readParams, writeParams } from '$lib/url-state';
 	import type { CiStatus, MaintainerOpenPr, OpenPrKind } from '$lib/site-data';
@@ -130,7 +130,7 @@
 		<div class="d-flex flex-wrap align-items-baseline justify-content-between gap-2 mb-1">
 			<h3 class="h5 mb-0">Open pull requests</h3>
 			{#if fetchedAt}
-				<span class="small text-secondary" title={fetchedAt}>
+				<span class="small text-secondary" title={formatLocalDateTime(fetchedAt)}>
 					Snapshot taken {formatRelativeTime(fetchedAt)}
 				</span>
 			{/if}
@@ -235,10 +235,10 @@
 										<span class="text-secondary">deleted account</span>
 									{/if}
 								</td>
-								<td class="text-secondary text-nowrap" title={pr.created_at}>
+								<td class="text-secondary text-nowrap" title={formatLocalDateTime(pr.created_at)}>
 									{formatRelativeTime(pr.created_at)}
 								</td>
-								<td class="text-secondary text-nowrap" title={pr.updated_at}>
+								<td class="text-secondary text-nowrap" title={formatLocalDateTime(pr.updated_at)}>
 									{formatRelativeTime(pr.updated_at)}
 								</td>
 								<td class="text-nowrap">

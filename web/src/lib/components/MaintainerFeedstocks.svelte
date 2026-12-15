@@ -3,7 +3,7 @@
 	import { resolve } from '$app/paths';
 	import HealthHelp from '$lib/components/HealthHelp.svelte';
 	import { HEALTH_TIER_BADGE_CLASSES, HEALTH_TIER_LABELS, formatRelativeTime } from '$lib/health';
-	import { formatNumber } from '$lib/format';
+	import { formatLocalDateTime, formatNumber } from '$lib/format';
 	import { scoreText } from '$lib/search';
 	import { readParams, writeParams } from '$lib/url-state';
 	import type { HealthTier, MaintainerFeedstockRow } from '$lib/site-data';
@@ -283,7 +283,10 @@
 									{row.activity_events === null ? '—' : formatNumber(row.activity_events)}
 								</td>
 							{/if}
-							<td class="text-secondary text-nowrap" title={row.last_activity_at ?? undefined}>
+							<td
+								class="text-secondary text-nowrap"
+								title={row.last_activity_at ? formatLocalDateTime(row.last_activity_at) : undefined}
+							>
 								{row.last_activity_at ? formatRelativeTime(row.last_activity_at) : '—'}
 							</td>
 							<td class="text-end text-nowrap">
