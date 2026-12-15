@@ -53,25 +53,56 @@
 		{ id: 'name', label: 'Feedstock name (A–Z)', specs: [] },
 		{ id: 'updated', label: 'Recently updated', specs: [{ key: 'updated_at', dir: -1 }] },
 		{ id: 'stale', label: 'Least recently updated', specs: [{ key: 'updated_at', dir: 1 }] },
-		{ id: 'oldest', label: 'Oldest first', specs: [{ key: 'created_at', dir: 1 }] }
+		{ id: 'newest', label: 'Recently opened', specs: [{ key: 'created_at', dir: -1 }] },
+		{ id: 'oldest', label: 'Opened longest ago', specs: [{ key: 'created_at', dir: 1 }] }
 	];
 
-	// Every filter is deep-linkable, e.g. `?tab=prs&kind=human&ci=failure`.
-	const PARAM_DEFAULTS = { q: '', kind: 'all', ci: 'all', sort: 'downloads' };
+	const KINDS = Object.keys(KIND_LABELS) as OpenPrKind[];
+
+	// Every filter is deep-linkable, e.g. `?tab=prs&hide=draft,migration&ci=failure`. `hide`
+	// lists the kinds switched off. `kind` is the older single-kind filter: it is still read, as
+	// "hide every other kind", and dropped from the URL once the page rewrites it.
+	const PARAM_DEFAULTS = { q: '', kind: 'all', hide: '', ci: 'all', sort: 'downloads' };
 	const initial = readParams(PARAM_DEFAULTS, {
-		kind: ['all', ...Object.keys(KIND_LABELS)],
+		kind: ['all', ...KINDS],
 		ci: ['all', 'none', ...Object.keys(CI_LABELS)],
 		sort: SORT_PRESETS.map((preset) => preset.id)
 	});
 
 	let query = $state(initial.q);
-	let kind = $state(initial.kind as OpenPrKind | 'all');
+	let hiddenKinds = $state<OpenPrKind[]>(
+		initial.kind === 'all'
+			? KINDS.filter((k) => initial.hide.split(',').includes(k))
+			: KINDS.filter((k) => k !== initial.kind)
+	);
 	let ci = $state(initial.ci as CiStatus | 'none' | 'all');
 	let sortId = $state(initial.sort);
 
 	$effect(() => {
-		writeParams({ q: query, kind, ci, sort: sortId }, PARAM_DEFAULTS);
+		writeParams(
+			{ q: query, kind: 'all', hide: hiddenKinds.join(','), ci, sort: sortId },
+			PARAM_DEFAULTS
+		);
 	});
+
+	let kindMenuOpen = $state(false);
+	let kindMenu = $state<HTMLDivElement>();
+	let kindButton = $state<HTMLButtonElement>();
+
+	// What the closed Kind button says: "All", "Draft", "All but Draft", "3 of 5 kinds" or "None".
+	const kindSummary = $derived.by(() => {
+		const shownKinds = KINDS.filter((k) => !hiddenKinds.includes(k));
+		if (hiddenKinds.length === 0) return 'All';
+		if (shownKinds.length === 0) return 'None';
+		if (shownKinds.length === 1) return KIND_LABELS[shownKinds[0]];
+		if (hiddenKinds.length === 1) return `All but ${KIND_LABELS[hiddenKinds[0]]}`;
+		return `${shownKinds.length} of ${KINDS.length} kinds`;
+	});
+
+	function setKindShown(value: OpenPrKind, shown: boolean) {
+		// Kept in KINDS order, so the URL is the same whichever order the kinds were toggled in.
+		hiddenKinds = KINDS.filter((k) => (k === value ? !shown : hiddenKinds.includes(k)));
+	}
 	let visible = $state(PAGE_SIZE);
 
 	function sortValue(pr: MaintainerOpenPr, key: SortKey): number | null {
@@ -80,6 +111,9 @@
 	}
 
 	const counts = $derived({
+		byKind: Object.fromEntries(
+			KINDS.map((k) => [k, prs.filter((pr) => pr.kind === k).length])
+		) as Record<OpenPrKind, number>,
 		human: prs.filter((pr) => pr.kind === 'human').length,
 		failing: prs.filter((pr) => pr.ci_status === 'failure').length,
 		feedstocks: new Set(prs.map((pr) => pr.feedstock)).size
@@ -89,7 +123,7 @@
 		const q = query.trim().toLowerCase();
 		const rows = prs.filter(
 			(pr) =>
-				(kind === 'all' || pr.kind === kind) &&
+				!hiddenKinds.includes(pr.kind) &&
 				(ci === 'all' || (ci === 'none' ? pr.ci_status === null : pr.ci_status === ci)) &&
 				(!q || scoreText(pr.feedstock, q) !== null || pr.title.toLowerCase().includes(q))
 		);
@@ -114,7 +148,7 @@
 
 	// Reset pagination whenever the result set changes shape.
 	$effect(() => {
-		void [query, kind, ci, sortId];
+		void [query, hiddenKinds, ci, sortId];
 		visible = PAGE_SIZE;
 	});
 
@@ -124,6 +158,17 @@
 		return `https://github.com/conda-forge/${feedstock}-feedstock`;
 	}
 </script>
+
+<svelte:window
+	onpointerdown={(event) => {
+		if (kindMenuOpen && !kindMenu?.contains(event.target as Node)) kindMenuOpen = false;
+	}}
+	onkeydown={(event) => {
+		if (event.key !== 'Escape' || !kindMenuOpen) return;
+		kindMenuOpen = false;
+		if (kindMenu?.contains(document.activeElement)) kindButton?.focus();
+	}}
+/>
 
 <div class="card text-bg-light mb-4">
 	<div class="card-body">
@@ -159,14 +204,67 @@
 						bind:value={query}
 					/>
 				</div>
-				<div class="col-6 col-md-2">
-					<label class="form-label small mb-1" for="open-pr-filter-kind">Kind</label>
-					<select id="open-pr-filter-kind" class="form-select form-select-sm" bind:value={kind}>
-						<option value="all">All</option>
-						{#each Object.entries(KIND_LABELS) as [value, label] (value)}
-							<option {value}>{label}</option>
-						{/each}
-					</select>
+				<div class="col-6 col-md-3">
+					<label id="open-pr-filter-kind-label" class="form-label small mb-1" for="open-pr-filter-kind"
+						>Kind</label
+					>
+					<!-- A button styled as a select, opening a panel of switches: several kinds can be
+					     shown at once, e.g. everything but drafts. The panel stays open while switches
+					     are flipped; Escape, a click outside or tabbing away closes it. Styled by hand, not
+					     with Bootstrap's .dropdown classes: Bootstrap's own JS acts on those (e.g. on
+					     Escape) and expects a toggle of its own. -->
+					<div
+						class="position-relative"
+						bind:this={kindMenu}
+						onfocusout={(event) => {
+							const next = event.relatedTarget as Node | null;
+							if (next && !kindMenu?.contains(next)) kindMenuOpen = false;
+						}}
+					>
+						<button
+							id="open-pr-filter-kind"
+							type="button"
+							class="form-select form-select-sm text-start text-truncate"
+							aria-labelledby="open-pr-filter-kind-label open-pr-filter-kind"
+							aria-expanded={kindMenuOpen}
+							aria-controls="open-pr-kind-menu"
+							bind:this={kindButton}
+							onclick={() => (kindMenuOpen = !kindMenuOpen)}
+						>
+							{kindSummary}
+						</button>
+						<div
+							id="open-pr-kind-menu"
+							class="kind-menu mt-1 bg-body border rounded shadow-sm px-3 py-2 text-nowrap"
+							hidden={!kindMenuOpen}
+						>
+							{#each KINDS as value (value)}
+								<div class="form-check form-switch mb-1">
+									<input
+										id="open-pr-kind-{value}"
+										type="checkbox"
+										role="switch"
+										class="form-check-input"
+										checked={!hiddenKinds.includes(value)}
+										onchange={(event) => setKindShown(value, event.currentTarget.checked)}
+									/>
+									<label class="form-check-label" for="open-pr-kind-{value}">
+										{KIND_LABELS[value]}
+										<span class="text-secondary">({formatNumber(counts.byKind[value])})</span>
+									</label>
+								</div>
+							{/each}
+							<hr class="my-2" />
+							<button
+								type="button"
+								class="btn btn-link btn-sm p-0 text-decoration-none"
+								disabled={hiddenKinds.length === 0}
+								onclick={() => (hiddenKinds = [])}
+							>
+								Show all
+							</button>
+						</div>
+					</div>
 				</div>
 				<div class="col-6 col-md-2">
 					<label class="form-label small mb-1" for="open-pr-filter-ci">CI</label>
@@ -178,7 +276,7 @@
 						<option value="none">No checks</option>
 					</select>
 				</div>
-				<div class="col-12 col-md-5">
+				<div class="col-12 col-md-4">
 					<label class="form-label small mb-1" for="open-pr-sort">Sort by</label>
 					<select id="open-pr-sort" class="form-select form-select-sm" bind:value={sortId}>
 						{#each SORT_PRESETS as preset (preset.id)}
@@ -284,5 +382,14 @@
 <style>
 	.pr-title {
 		min-width: 16rem;
+	}
+
+	/* Drops down over the table, like Bootstrap's dropdown menus. */
+	.kind-menu {
+		position: absolute;
+		top: 100%;
+		left: 0;
+		z-index: 1000;
+		min-width: 100%;
 	}
 </style>
