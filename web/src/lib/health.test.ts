@@ -48,6 +48,19 @@ describe('formatRelativeTime', () => {
 	])('%i days ago -> %s', (days, expected) => {
 		expect(formatRelativeTime(daysAgo(days), NOW)).toBe(expected);
 	});
+
+	// Local-time constructors so these hold in any timezone the tests run in.
+	it('counts calendar days, not elapsed 24-hour periods', () => {
+		const local = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m);
+		// 3 days 15 hours earlier, but four calendar days back.
+		expect(formatRelativeTime(local(11, 23).toISOString(), local(15, 14))).toBe('4 days ago');
+		// Under an hour earlier, but on the previous calendar day.
+		expect(formatRelativeTime(local(14, 23, 30).toISOString(), local(15, 0, 15))).toBe(
+			'yesterday'
+		);
+		// Earlier the same calendar day.
+		expect(formatRelativeTime(local(15, 0, 5).toISOString(), local(15, 14))).toBe('today');
+	});
 });
 
 describe('labels', () => {
