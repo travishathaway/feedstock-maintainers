@@ -716,4 +716,34 @@ test.describe('open pull requests', () => {
 		await expect(card(page)).toContainText(`${n(live!.open_prs!.length)} open across`);
 		await expect(rows(page)).toHaveCount(Math.min(25, live!.open_prs!.length));
 	});
+
+	// Relative times count calendar days in the viewer's timezone, not elapsed 24-hour periods.
+	// A real case: opened late on Dec 11 (UTC), last updated late on Dec 14 (UTC), viewed at
+	// 10:00 UTC on Dec 15. Opened is 3 days 15 hours earlier but four calendar days back
+	// everywhere below; Updated is already Dec 15 in Dubai (UTC+4), still Dec 14 elsewhere.
+	const VIEWED_AT = new Date('2026-12-15T10:00:00Z');
+	const TZ_PR = pr({
+		feedstock: 'tensorstore',
+		number: 94,
+		created_at: '2026-12-11T19:01:59Z',
+		updated_at: '2026-12-14T20:51:16Z'
+	});
+	for (const { timezoneId, opened, updated } of [
+		{ timezoneId: 'Asia/Dubai', opened: '4 days ago', updated: 'today' },
+		{ timezoneId: 'UTC', opened: '4 days ago', updated: 'yesterday' },
+		{ timezoneId: 'America/Los_Angeles', opened: '4 days ago', updated: 'yesterday' }
+	]) {
+		test.describe(`viewed from ${timezoneId}`, () => {
+			test.use({ timezoneId });
+
+			test(`shows opened ${opened} and updated ${updated}`, async ({ page }) => {
+				await page.clock.setFixedTime(VIEWED_AT);
+				await openWithPrs(page, [TZ_PR], VIEWED_AT.toISOString());
+				const row = rows(page).filter({ hasText: 'tensorstore' });
+				// Columns: feedstock, pull request, author, opened, updated, ...
+				await expect(row.locator('td').nth(3)).toHaveText(opened);
+				await expect(row.locator('td').nth(4)).toHaveText(updated);
+			});
+		});
+	}
 });
