@@ -25,10 +25,22 @@ export const HEALTH_COMPONENT_LABELS: Record<keyof PackageHealth['components'], 
 
 const DAY_MS = 86_400_000;
 
-/** "3 days ago" / "5 months ago" / "2 years ago", or "unknown" for null. */
+/** Local midnight of `date`'s calendar day, in ms. */
+function startOfLocalDay(date: Date): number {
+	return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+}
+
+/**
+ * "3 days ago" / "5 months ago" / "2 years ago", or "unknown" for null.
+ *
+ * Counts calendar days in the viewer's timezone, not elapsed 24-hour periods, so a timestamp
+ * from late on Dec 11 reads "4 days ago" (not "3 days ago") on the afternoon of Dec 15, and
+ * "yesterday" means the previous calendar day.
+ */
 export function formatRelativeTime(iso: string | null, now: Date = new Date()): string {
 	if (!iso) return 'unknown';
-	const days = Math.floor((now.getTime() - new Date(iso).getTime()) / DAY_MS);
+	// Math.round absorbs the 23- or 25-hour days around DST changes.
+	const days = Math.round((startOfLocalDay(now) - startOfLocalDay(new Date(iso))) / DAY_MS);
 	if (days < 1) return 'today';
 	if (days < 2) return 'yesterday';
 	if (days < 30) return `${days} days ago`;

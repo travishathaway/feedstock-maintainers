@@ -716,4 +716,63 @@ test.describe('open pull requests', () => {
 		await expect(card(page)).toContainText(`${n(live!.open_prs!.length)} open across`);
 		await expect(rows(page)).toHaveCount(Math.min(25, live!.open_prs!.length));
 	});
+
+	// Relative times count calendar days in the viewer's timezone, not elapsed 24-hour periods.
+	// A real case: opened late on Dec 11 (UTC), last updated late on Dec 14 (UTC), viewed at
+	// 10:00 UTC on Dec 15. Opened is 3 days 15 hours earlier but four calendar days back
+	// everywhere below; Updated is already Dec 15 in Dubai (UTC+4), still Dec 14 in UTC and Los
+	// Angeles, and Dec 15 again in Kiritimati (UTC+14), where the viewer is already on Dec 16.
+	// The hover tooltips give the same moments as local dates and times, naming the zone.
+	const VIEWED_AT = new Date('2026-12-15T10:00:00Z');
+	const TZ_PR = pr({
+		feedstock: 'tensorstore',
+		number: 94,
+		created_at: '2026-12-11T19:01:59Z',
+		updated_at: '2026-12-14T20:51:16Z'
+	});
+	for (const { timezoneId, opened, openedAt, updated, updatedAt } of [
+		{
+			timezoneId: 'Asia/Dubai',
+			opened: '4 days ago',
+			openedAt: 'Dec 11, 2026, 11:01 PM GMT+4',
+			updated: 'today',
+			updatedAt: 'Dec 15, 2026, 12:51 AM GMT+4'
+		},
+		{
+			timezoneId: 'UTC',
+			opened: '4 days ago',
+			openedAt: 'Dec 11, 2026, 7:01 PM UTC',
+			updated: 'yesterday',
+			updatedAt: 'Dec 14, 2026, 8:51 PM UTC'
+		},
+		{
+			timezoneId: 'America/Los_Angeles',
+			opened: '4 days ago',
+			openedAt: 'Dec 11, 2026, 11:01 AM PST',
+			updated: 'yesterday',
+			updatedAt: 'Dec 14, 2026, 12:51 PM PST'
+		},
+		{
+			timezoneId: 'Pacific/Kiritimati',
+			opened: '4 days ago',
+			openedAt: 'Dec 12, 2026, 9:01 AM GMT+14',
+			updated: 'yesterday',
+			updatedAt: 'Dec 15, 2026, 10:51 AM GMT+14'
+		}
+	]) {
+		test.describe(`viewed from ${timezoneId}`, () => {
+			test.use({ timezoneId });
+
+			test(`shows opened ${opened} and updated ${updated}`, async ({ page }) => {
+				await page.clock.setFixedTime(VIEWED_AT);
+				await openWithPrs(page, [TZ_PR], VIEWED_AT.toISOString());
+				const row = rows(page).filter({ hasText: 'tensorstore' });
+				// Columns: feedstock, pull request, author, opened, updated, ...
+				await expect(row.locator('td').nth(3)).toHaveText(opened);
+				await expect(row.locator('td').nth(3)).toHaveAttribute('title', openedAt);
+				await expect(row.locator('td').nth(4)).toHaveText(updated);
+				await expect(row.locator('td').nth(4)).toHaveAttribute('title', updatedAt);
+			});
+		});
+	}
 });

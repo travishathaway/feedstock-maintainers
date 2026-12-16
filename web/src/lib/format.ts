@@ -2,6 +2,22 @@ export function formatNumber(value: number): string {
 	return value.toLocaleString();
 }
 
+/**
+ * An ISO timestamp as a date and time in the viewer's own timezone, with the zone named so it
+ * is unambiguous (e.g. "Dec 11, 2026, 11:01 PM GMT+4"). For hover tooltips next to relative
+ * times, which also count days in the viewer's timezone.
+ */
+export function formatLocalDateTime(iso: string): string {
+	return new Date(iso).toLocaleString(undefined, {
+		year: 'numeric',
+		month: 'short',
+		day: 'numeric',
+		hour: 'numeric',
+		minute: '2-digit',
+		timeZoneName: 'short'
+	});
+}
+
 export function formatPercent(value: number): string {
 	return `${value.toLocaleString()}%`;
 }
