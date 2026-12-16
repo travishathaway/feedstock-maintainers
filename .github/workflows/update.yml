@@ -250,6 +250,17 @@ jobs:
             || echo "::warning::open PR sweep failed; keeping the previous open-prs.json"
           [ -f open-prs.json ] || echo '{}' > open-prs.json
 
+      - name: Snapshot default-branch CI status
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # The head commit's CI state for every feedstock (~1k batched GraphQL requests, one
+          # point each), replaced wholesale every run. Like the open PR sweep, a failure keeps the
+          # previous snapshot from the archive rather than failing the whole update.
+          pixi run fsm fetch main-ci --output main-ci.json \
+            || echo "::warning::default-branch CI sweep failed; keeping the previous main-ci.json"
+          [ -f main-ci.json ] || echo '{}' > main-ci.json
+
       - name: Update maintainer + feedstock count history (monthly)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -290,7 +301,8 @@ jobs:
             feedstock-activity.json \
             feedstock-health-signals-raw.json \
             feedstock-health.json \
-            open-prs.json
+            open-prs.json \
+            main-ci.json
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

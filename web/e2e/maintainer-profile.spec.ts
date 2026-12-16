@@ -1,6 +1,7 @@
 import { expect, MOBILE, test } from './fixtures';
 import { findMaintainer, maintainerOverview, maintainerProfile, n } from './data';
 import type {
+	FailingMainCiRow,
 	MaintainerFeedstockRow,
 	MaintainerOpenPr,
 	MaintainerProfile,
@@ -482,6 +483,46 @@ test.describe('feedstocks tab deep links', () => {
 	});
 });
 
+test.describe('feedstocks tab default-branch CI', () => {
+	const card = (page: Page) => page.locator('.card', { has: page.getByLabel('Filter') });
+	const rows = (page: Page) => card(page).locator('tbody tr');
+	const SNAPSHOT = { fetched_at: '2026-01-02T00:00:00Z', checked: 3, failing: [] };
+	const WITH_CI = FEEDSTOCKS.map((r) => ({
+		...r,
+		main_ci_status: ({ alpha: 'success', beta: 'pending', gamma: 'failure' } as const)[r.name as 'alpha'] ?? null
+	}));
+
+	test('shows each feedstock\'s CI status, filters to failing ones and sorts them first', async ({ page }) => {
+		await openWith(page, { feedstocks: WITH_CI, stats: STATS, main_ci: SNAPSHOT }, '?tab=feedstocks');
+		await expect(card(page).getByRole('columnheader', { name: 'Default-branch CI' })).toBeVisible();
+		await expect(rows(page).filter({ hasText: 'gamma' })).toContainText('Failing');
+		await expect(rows(page).filter({ hasText: 'alpha' })).toContainText('Passing');
+
+		await card(page).getByLabel('Sort by').selectOption({ label: 'Failing CI first' });
+		await expect(rows(page).first()).toContainText('gamma');
+		await expect(rows(page).nth(1)).toContainText('beta');
+		await expect(rows(page).last()).toContainText('blas'); // no CI result sorts last
+
+		await card(page).getByLabel('Failing CI on the default branch').check();
+		await expect(page).toHaveURL(/[?&]failing=1(&|$)/);
+		await expect(rows(page)).toHaveCount(1);
+		await expect(rows(page).first()).toContainText('gamma');
+	});
+
+	test('the failing filter is read from the address', async ({ page }) => {
+		await openWith(page, { feedstocks: WITH_CI, stats: STATS, main_ci: SNAPSHOT }, '?tab=feedstocks&failing=1');
+		await expect(card(page).getByLabel('Failing CI on the default branch')).toBeChecked();
+		await expect(rows(page)).toHaveCount(1);
+	});
+
+	test('no CI column or filter without a snapshot, and a linked filter hides nothing', async ({ page }) => {
+		await openWith(page, { feedstocks: WITH_CI, stats: STATS, main_ci: null }, '?tab=feedstocks&failing=1');
+		await expect(card(page).getByRole('columnheader', { name: 'Default-branch CI' })).toHaveCount(0);
+		await expect(card(page).getByLabel('Failing CI on the default branch')).toHaveCount(0);
+		await expect(rows(page)).toHaveCount(FEEDSTOCKS.length);
+	});
+});
+
 test('the feedstocks table pages through long lists', async ({ page }) => {
 	const many = Array.from({ length: 120 }, (_, i) => row({ name: `feedstock-${i}` }));
 	await openWith(page, { feedstocks: many, stats: STATS }, '?tab=feedstocks');
@@ -775,4 +816,63 @@ test.describe('open pull requests', () => {
 			});
 		});
 	}
+});
+
+test.describe('failing builds tab', () => {
+	const failing = (over: Partial<FailingMainCiRow> & Pick<FailingMainCiRow, 'feedstock'>): FailingMainCiRow => ({
+		branch: 'main',
+		sha: 'abcdef0123456789',
+		committed_at: '2026-01-01T00:00:00Z',
+		ci_status: 'failure',
+		downloads_last_month: 100,
+		dependent_feedstock_count: 3,
+		...over
+	});
+	const MAIN_CI = {
+		fetched_at: '2026-01-02T00:00:00Z',
+		checked: 10,
+		failing: [
+			failing({ feedstock: 'alpha', sha: '1111111aaaa', downloads_last_month: 50, dependent_feedstock_count: 90 }),
+			failing({ feedstock: 'beta', sha: '2222222bbbb', downloads_last_month: 9000, dependent_feedstock_count: 1 })
+		]
+	};
+
+	const ciRows = (page: Page) =>
+		page.locator('.card', { has: page.getByRole('heading', { name: 'Failing CI on the default branch' }) }).locator('tbody tr');
+
+	test('counts the failing feedstocks on the tab', async ({ page }) => {
+		await openWith(page, { main_ci: MAIN_CI });
+		await expect(tabLink(page, /Failing builds/)).toContainText('2');
+	});
+
+	test('lists failing default-branch commits, most downloaded first', async ({ page }) => {
+		await openWith(page, { main_ci: MAIN_CI }, '?tab=ci');
+		await expect(tabLink(page, /Failing builds/)).toHaveClass(/active/);
+		await expect(page.getByText('2 of 10 feedstocks with CI results failed')).toBeVisible();
+		const rows = ciRows(page);
+		await expect(rows).toHaveCount(2);
+		await expect(rows.first()).toContainText('beta');
+		await expect(rows.first().getByRole('link', { name: 'main @ 2222222' })).toHaveAttribute(
+			'href',
+			'https://github.com/conda-forge/beta-feedstock/commit/2222222bbbb'
+		);
+	});
+
+	test('the sort order is kept in the address', async ({ page }) => {
+		await openWith(page, { main_ci: MAIN_CI }, '?tab=ci&sort=dependents');
+		await expect(page.locator('#main-ci-sort')).toHaveValue('dependents');
+		await expect(ciRows(page).first()).toContainText('alpha');
+		await page.locator('#main-ci-sort').selectOption('name');
+		await expect(page).toHaveURL(/[?&]sort=name(&|$)/);
+	});
+
+	test('says so when CI passes everywhere', async ({ page }) => {
+		await openWith(page, { main_ci: { ...MAIN_CI, failing: [] } }, '?tab=ci');
+		await expect(page.getByText('CI passes on the latest default-branch commit of all 10')).toBeVisible();
+	});
+
+	test('says so when there is no snapshot', async ({ page }) => {
+		await openWith(page, { main_ci: null }, '?tab=ci');
+		await expect(page.getByText('No snapshot of default-branch CI results has been collected yet.')).toBeVisible();
+	});
 });

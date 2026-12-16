@@ -980,3 +980,59 @@ def test_generate_maintainer_countries_report_does_not_write_output(tmp_path):
     assert "Germany" in result.output
     assert "UNRESOLVED" in result.output
     assert not output.exists()
+
+
+# ── fetch main-ci ─────────────────────────────────────────────────────────────
+
+
+def _main_ci_inputs(tmp_path):
+    maintainers = tmp_path / "maintainers.json"
+    maintainers.write_text(json.dumps({"widget": ["alice"]}), encoding="utf-8")
+    return ["fetch", "main-ci", "--maintainers-file", str(maintainers)]
+
+
+def test_fetch_main_ci_reads_the_token_like_fetch_site_data(tmp_path, monkeypatch):
+    from feedstock_maintainers import main_ci
+
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.setenv("GH_TOKEN", "gh-tok")
+    seen = {}
+
+    async def fake_run(feedstocks, token, **kwargs):
+        seen["token"] = token
+        seen["feedstocks"] = feedstocks
+        return {"fetched_at": "2026-12-01T00:00:00Z", "feedstocks": {}}
+
+    monkeypatch.setattr(main_ci, "run_main_ci_fetch", fake_run)
+    output = tmp_path / "main-ci.json"
+    result = CliRunner().invoke(main, [*_main_ci_inputs(tmp_path), "--output", str(output)])
+
+    assert result.exit_code == 0, result.output
+    assert seen == {"token": "gh-tok", "feedstocks": ["widget"]}
+    assert json.loads(output.read_text(encoding="utf-8"))["feedstocks"] == {}
+
+
+def test_fetch_main_ci_without_any_token_fails_clearly(tmp_path, monkeypatch):
+    from feedstock_maintainers import site_fetch
+
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.setattr(site_fetch.shutil, "which", lambda _: None)
+    result = CliRunner().invoke(main, _main_ci_inputs(tmp_path))
+
+    assert result.exit_code == 2
+    assert "gh auth login" in result.output
+
+
+def test_fetch_main_ci_rejects_out_of_range_options(tmp_path):
+    for option, value in [
+        ("--max-in-flight", "0"),
+        ("--retries", "-1"),
+        ("--timeout", "0"),
+        ("--rate-limit", "-1"),
+        ("--batch-size", "101"),
+    ]:
+        result = CliRunner().invoke(
+            main, [*_main_ci_inputs(tmp_path), option, value, "--token", "t"]
+        )
+        assert result.exit_code == 2, (option, result.output)

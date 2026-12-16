@@ -6,9 +6,19 @@
 	import { formatLocalDateTime, formatNumber } from '$lib/format';
 	import { scoreText } from '$lib/search';
 	import { readParams, writeParams } from '$lib/url-state';
-	import type { HealthTier, MaintainerFeedstockRow } from '$lib/site-data';
+	import type { CiStatus, HealthTier, MaintainerFeedstockRow } from '$lib/site-data';
 
-	let { rows, login }: { rows: MaintainerFeedstockRow[]; login: string } = $props();
+	let {
+		rows,
+		login,
+		hasCiSnapshot = false
+	}: {
+		rows: MaintainerFeedstockRow[];
+		login: string;
+		// Whether a default-branch CI snapshot was collected: unlike open_pr_count, a row's
+		// main_ci_status is also null when its head commit simply has no checks.
+		hasCiSnapshot?: boolean;
+	} = $props();
 
 	const PAGE_SIZE = 50;
 	// Outputs listed under a feedstock's name before collapsing into "+N more".
@@ -24,6 +34,19 @@
 		none: 'No health data'
 	};
 
+	const CI_LABELS: Record<CiStatus, string> = {
+		failure: 'Failing',
+		pending: 'Pending',
+		success: 'Passing'
+	};
+	const CI_BADGE_CLASSES: Record<CiStatus, string> = {
+		failure: 'text-bg-danger',
+		pending: 'text-bg-warning',
+		success: 'text-bg-success'
+	};
+	// Sort rank for "Failing CI first": failing, then pending, passing, and no result last.
+	const CI_RANK: Record<CiStatus, number> = { failure: 0, pending: 1, success: 2 };
+
 	type SortKey =
 		| 'downloads_last_month'
 		| 'dependent_feedstock_count'
@@ -31,6 +54,7 @@
 		| 'health_score'
 		| 'activity_events'
 		| 'open_pr_count'
+		| 'main_ci'
 		| 'last_activity_at';
 	type SortSpec = { key: SortKey; dir: 1 | -1 };
 
@@ -59,6 +83,14 @@
 			]
 		},
 		{ id: 'prs', label: 'Most open PRs first', specs: [{ key: 'open_pr_count', dir: -1 }] },
+		{
+			id: 'ci',
+			label: 'Failing CI first',
+			specs: [
+				{ key: 'main_ci', dir: 1 },
+				{ key: 'downloads_last_month', dir: -1 }
+			]
+		},
 		{ id: 'activity', label: `Most PR activity first`, specs: [{ key: 'activity_events', dir: -1 }] },
 		{ id: 'stale', label: 'Least recent activity first', specs: [{ key: 'last_activity_at', dir: 1 }] },
 		{ id: 'name', label: 'Feedstock name (A–Z)', specs: [] }
@@ -67,7 +99,14 @@
 	type TierFilter = HealthTier | 'none' | 'all';
 
 	// Every filter is deep-linkable, e.g. `?tab=feedstocks&health=needs_attention&sole=1`.
-	const PARAM_DEFAULTS = { q: '', health: 'all', sort: 'downloads', sole: false, prs: false };
+	const PARAM_DEFAULTS = {
+		q: '',
+		health: 'all',
+		sort: 'downloads',
+		sole: false,
+		prs: false,
+		failing: false
+	};
 	const initial = readParams(PARAM_DEFAULTS, {
 		health: ['all', ...Object.keys(TIER_FILTER_LABELS)],
 		sort: SORT_PRESETS.map((preset) => preset.id)
@@ -77,11 +116,19 @@
 	let tier = $state(initial.health as TierFilter);
 	let soleOnly = $state(initial.sole);
 	let withPrsOnly = $state(initial.prs);
+	let failingOnly = $state(initial.failing);
 	let sortId = $state(initial.sort);
 
 	$effect(() => {
 		writeParams(
-			{ q: query, health: tier, sort: sortId, sole: soleOnly, prs: withPrsOnly },
+			{
+				q: query,
+				health: tier,
+				sort: sortId,
+				sole: soleOnly,
+				prs: withPrsOnly,
+				failing: failingOnly
+			},
 			PARAM_DEFAULTS
 		);
 	});
@@ -91,6 +138,7 @@
 	const hasActivity = $derived(rows.some((row) => row.activity_events !== null));
 
 	function sortValue(row: MaintainerFeedstockRow, key: SortKey): number | null {
+		if (key === 'main_ci') return row.main_ci_status ? CI_RANK[row.main_ci_status] : null;
 		if (key === 'last_activity_at') {
 			return row.last_activity_at ? new Date(row.last_activity_at).getTime() : null;
 		}
@@ -109,6 +157,8 @@
 				(!soleOnly || row.maintainer_count === 1) &&
 				// The switch is hidden without a PR snapshot, so a linked `prs=1` mustn't hide every row.
 				(!withPrsOnly || !hasPrSnapshot || (row.open_pr_count ?? 0) > 0) &&
+				// Likewise hidden without a CI snapshot.
+				(!failingOnly || !hasCiSnapshot || row.main_ci_status === 'failure') &&
 				(!q || matches(row, q))
 		);
 		const specs = (SORT_PRESETS.find((preset) => preset.id === sortId) ?? SORT_PRESETS[0]).specs;
@@ -128,7 +178,7 @@
 
 	// Reset pagination whenever the result set changes shape.
 	$effect(() => {
-		void [query, tier, soleOnly, withPrsOnly, sortId];
+		void [query, tier, soleOnly, withPrsOnly, failingOnly, sortId];
 		visible = PAGE_SIZE;
 	});
 
@@ -208,6 +258,20 @@
 						</label>
 					</div>
 				{/if}
+				{#if hasCiSnapshot}
+					<div class="form-check form-switch mb-1">
+						<input
+							id="feedstock-filter-failing"
+							class="form-check-input"
+							type="checkbox"
+							role="switch"
+							bind:checked={failingOnly}
+						/>
+						<label class="form-check-label small" for="feedstock-filter-failing">
+							Failing CI on the default branch
+						</label>
+					</div>
+				{/if}
 			</div>
 		</div>
 
@@ -228,6 +292,7 @@
 						<th class="text-end">Downloads / mo</th>
 						<th class="text-end">Dependents</th>
 						{#if hasPrSnapshot}<th class="text-end">Open PRs</th>{/if}
+						{#if hasCiSnapshot}<th>Default-branch CI</th>{/if}
 						{#if hasActivity}<th class="text-end">PR activity</th>{/if}
 						<th>Last activity</th>
 						<th class="text-end text-nowrap">Health<HealthHelp /></th>
@@ -278,6 +343,17 @@
 									{row.open_pr_count === null ? '—' : formatNumber(row.open_pr_count)}
 								</td>
 							{/if}
+							{#if hasCiSnapshot}
+								<td>
+									{#if row.main_ci_status}
+										<span class="badge {CI_BADGE_CLASSES[row.main_ci_status]}"
+											>{CI_LABELS[row.main_ci_status]}</span
+										>
+									{:else}
+										<span class="text-secondary" title="No CI results on the latest commit">—</span>
+									{/if}
+								</td>
+							{/if}
 							{#if hasActivity}
 								<td class="text-end">
 									{row.activity_events === null ? '—' : formatNumber(row.activity_events)}
@@ -302,7 +378,7 @@
 						</tr>
 					{:else}
 						<tr>
-							<td colspan="8" class="text-center text-body-secondary py-4">
+							<td colspan="9" class="text-center text-body-secondary py-4">
 								No feedstocks match these filters.
 							</td>
 						</tr>
