@@ -10,6 +10,7 @@
 	import { HEALTH_TIER_LABELS } from '$lib/health';
 	import { loadMaintainerProfile, type MaintainerProfile } from '$lib/site-data';
 	import { formatNumber } from '$lib/format';
+	import { downloadJson } from '$lib/download';
 	import { readCssColor, sequentialInterpolator } from '$lib/color';
 	import { page } from '$app/state';
 	import { currentTab, openTab } from '$lib/tabs';
@@ -191,6 +192,14 @@
 						><i class="bi bi-github"></i> GitHub</a
 					>
 				{/if}
+				·
+				<button
+					type="button"
+					class="btn btn-link link-secondary export-json"
+					title="Download everything on this page as a JSON file"
+					onclick={() => profile && downloadJson(`${profile.login}.json`, profile)}
+					><i class="bi bi-download"></i> Export JSON</button
+				>
 			</p>
 		</div>
 	</div>
@@ -465,5 +474,13 @@
 <style>
 	.error {
 		color: var(--bs-danger);
+	}
+
+	/* A link-styled button that sits in the line of text like the GitHub link beside it. */
+	.export-json {
+		padding: 0;
+		border: 0;
+		font-size: inherit;
+		vertical-align: baseline;
 	}
 </style>
