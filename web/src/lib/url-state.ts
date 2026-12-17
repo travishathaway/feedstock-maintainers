@@ -40,6 +40,9 @@ export function withParams<T extends ParamValues>(url: URL, values: T, defaults:
 		if (value === defaults[key]) next.searchParams.delete(key);
 		else next.searchParams.set(key, value === true ? '1' : String(value));
 	}
+	// URLSearchParams escapes commas, but they are valid in a query string and read back the
+	// same; keep them literal so list values stay readable (`hide=draft,migration`).
+	next.search = next.search.replace(/%2C/gi, ',');
 	return next;
 }
 

@@ -3,6 +3,7 @@
 	import { formatLocalDateTime, formatNumber } from '$lib/format';
 	import { scoreText } from '$lib/search';
 	import { readParams, writeParams } from '$lib/url-state';
+	import SwitchDropdown from '$lib/components/SwitchDropdown.svelte';
 	import type { CiStatus, MaintainerOpenPr, OpenPrKind } from '$lib/site-data';
 
 	let {
@@ -26,6 +27,10 @@
 		pending: 'Pending',
 		success: 'Passing'
 	};
+
+	// The CI filter's values: each status, plus PRs with no checks at all.
+	type CiFilter = CiStatus | 'none';
+	const CI_FILTER_LABELS: Record<CiFilter, string> = { ...CI_LABELS, none: 'No checks' };
 
 	const CI_BADGE_CLASSES: Record<CiStatus, string> = {
 		failure: 'text-bg-danger',
@@ -53,31 +58,93 @@
 		{ id: 'name', label: 'Feedstock name (A–Z)', specs: [] },
 		{ id: 'updated', label: 'Recently updated', specs: [{ key: 'updated_at', dir: -1 }] },
 		{ id: 'stale', label: 'Least recently updated', specs: [{ key: 'updated_at', dir: 1 }] },
-		{ id: 'oldest', label: 'Oldest first', specs: [{ key: 'created_at', dir: 1 }] }
+		{ id: 'newest', label: 'Recently opened', specs: [{ key: 'created_at', dir: -1 }] },
+		{ id: 'oldest', label: 'Opened longest ago', specs: [{ key: 'created_at', dir: 1 }] }
 	];
 
-	// Every filter is deep-linkable, e.g. `?tab=prs&kind=human&ci=failure`.
-	const PARAM_DEFAULTS = { q: '', kind: 'all', ci: 'all', sort: 'downloads' };
+	const KINDS = Object.keys(KIND_LABELS) as OpenPrKind[];
+	const CI_FILTERS = Object.keys(CI_FILTER_LABELS) as CiFilter[];
+
+	// Every filter is deep-linkable, e.g. `?tab=prs&hide_kind=draft,migration&hide_ci=success`.
+	// `hide_kind` and `hide_ci` list the values switched off. `kind` and `ci` are the older
+	// single-value filters: still read, as "hide every other value", and dropped from the URL once
+	// the page rewrites it.
+	const PARAM_DEFAULTS = {
+		q: '',
+		kind: 'all',
+		hide_kind: '',
+		ci: 'all',
+		hide_ci: '',
+		sort: 'downloads'
+	};
 	const initial = readParams(PARAM_DEFAULTS, {
-		kind: ['all', ...Object.keys(KIND_LABELS)],
-		ci: ['all', 'none', ...Object.keys(CI_LABELS)],
+		kind: ['all', ...KINDS],
+		ci: ['all', ...CI_FILTERS],
 		sort: SORT_PRESETS.map((preset) => preset.id)
 	});
 
+	/** The values hidden by a URL's `only` (older single-value filter) or `hide` list. */
+	function initialHidden<T extends string>(all: T[], only: string, hide: string): T[] {
+		if (only !== 'all') return all.filter((value) => value !== only);
+		const listed = hide.split(',');
+		return all.filter((value) => listed.includes(value));
+	}
+
 	let query = $state(initial.q);
-	let kind = $state(initial.kind as OpenPrKind | 'all');
-	let ci = $state(initial.ci as CiStatus | 'none' | 'all');
+	let hiddenKinds = $state(initialHidden(KINDS, initial.kind, initial.hide_kind));
+	let hiddenCi = $state(initialHidden(CI_FILTERS, initial.ci, initial.hide_ci));
 	let sortId = $state(initial.sort);
 
 	$effect(() => {
-		writeParams({ q: query, kind, ci, sort: sortId }, PARAM_DEFAULTS);
+		writeParams(
+			{
+				q: query,
+				kind: 'all',
+				hide_kind: hiddenKinds.join(','),
+				ci: 'all',
+				hide_ci: hiddenCi.join(','),
+				sort: sortId
+			},
+			PARAM_DEFAULTS
+		);
 	});
+
 	let visible = $state(PAGE_SIZE);
 
 	function sortValue(pr: MaintainerOpenPr, key: SortKey): number | null {
 		if (key === 'updated_at' || key === 'created_at') return new Date(pr[key]).getTime();
 		return pr[key];
 	}
+
+	// PRs through each filter on its own; the table shows those through all three.
+	const matchingQuery = $derived.by(() => {
+		const q = query.trim().toLowerCase();
+		if (!q) return prs;
+		return prs.filter(
+			(pr) => scoreText(pr.feedstock, q) !== null || pr.title.toLowerCase().includes(q)
+		);
+	});
+	const kindShown = (pr: MaintainerOpenPr) => !hiddenKinds.includes(pr.kind);
+	const ciShown = (pr: MaintainerOpenPr) => !hiddenCi.includes(pr.ci_status ?? 'none');
+
+	// Each menu counts the PRs that pass every other filter, but not its own: switching a value
+	// back on adds exactly the PRs its count says.
+	const kindOptions = $derived.by(() => {
+		const pool = matchingQuery.filter(ciShown);
+		return KINDS.map((value) => ({
+			value,
+			label: KIND_LABELS[value],
+			count: pool.filter((pr) => pr.kind === value).length
+		}));
+	});
+	const ciOptions = $derived.by(() => {
+		const pool = matchingQuery.filter(kindShown);
+		return CI_FILTERS.map((value) => ({
+			value,
+			label: CI_FILTER_LABELS[value],
+			count: pool.filter((pr) => (pr.ci_status ?? 'none') === value).length
+		}));
+	});
 
 	const counts = $derived({
 		human: prs.filter((pr) => pr.kind === 'human').length,
@@ -86,13 +153,7 @@
 	});
 
 	const filtered = $derived.by(() => {
-		const q = query.trim().toLowerCase();
-		const rows = prs.filter(
-			(pr) =>
-				(kind === 'all' || pr.kind === kind) &&
-				(ci === 'all' || (ci === 'none' ? pr.ci_status === null : pr.ci_status === ci)) &&
-				(!q || scoreText(pr.feedstock, q) !== null || pr.title.toLowerCase().includes(q))
-		);
+		const rows = matchingQuery.filter((pr) => kindShown(pr) && ciShown(pr));
 		const specs = (SORT_PRESETS.find((preset) => preset.id === sortId) ?? SORT_PRESETS[0]).specs;
 		return rows.sort((a, b) => {
 			for (const { key, dir } of specs) {
@@ -114,7 +175,7 @@
 
 	// Reset pagination whenever the result set changes shape.
 	$effect(() => {
-		void [query, kind, ci, sortId];
+		void [query, hiddenKinds, hiddenCi, sortId];
 		visible = PAGE_SIZE;
 	});
 
@@ -159,26 +220,25 @@
 						bind:value={query}
 					/>
 				</div>
-				<div class="col-6 col-md-2">
-					<label class="form-label small mb-1" for="open-pr-filter-kind">Kind</label>
-					<select id="open-pr-filter-kind" class="form-select form-select-sm" bind:value={kind}>
-						<option value="all">All</option>
-						{#each Object.entries(KIND_LABELS) as [value, label] (value)}
-							<option {value}>{label}</option>
-						{/each}
-					</select>
+				<div class="col-6 col-md-3">
+					<SwitchDropdown
+						id="open-pr-filter-kind"
+						label="Kind"
+						noun="kinds"
+						options={kindOptions}
+						bind:hidden={hiddenKinds}
+					/>
 				</div>
-				<div class="col-6 col-md-2">
-					<label class="form-label small mb-1" for="open-pr-filter-ci">CI</label>
-					<select id="open-pr-filter-ci" class="form-select form-select-sm" bind:value={ci}>
-						<option value="all">All</option>
-						{#each Object.entries(CI_LABELS) as [value, label] (value)}
-							<option {value}>{label}</option>
-						{/each}
-						<option value="none">No checks</option>
-					</select>
+				<div class="col-6 col-md-3">
+					<SwitchDropdown
+						id="open-pr-filter-ci"
+						label="CI"
+						noun="statuses"
+						options={ciOptions}
+						bind:hidden={hiddenCi}
+					/>
 				</div>
-				<div class="col-12 col-md-5">
+				<div class="col-12 col-md-3">
 					<label class="form-label small mb-1" for="open-pr-sort">Sort by</label>
 					<select id="open-pr-sort" class="form-select form-select-sm" bind:value={sortId}>
 						{#each SORT_PRESETS as preset (preset.id)}
