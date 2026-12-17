@@ -3,6 +3,7 @@
 	import { formatNumber } from '$lib/format';
 	import { scoreText } from '$lib/search';
 	import { readParams, writeParams } from '$lib/url-state';
+	import SwitchDropdown from '$lib/components/SwitchDropdown.svelte';
 	import type { CiStatus, MaintainerOpenPr, OpenPrKind } from '$lib/site-data';
 
 	let {
@@ -26,6 +27,10 @@
 		pending: 'Pending',
 		success: 'Passing'
 	};
+
+	// The CI filter's values: each status, plus PRs with no checks at all.
+	type CiFilter = CiStatus | 'none';
+	const CI_FILTER_LABELS: Record<CiFilter, string> = { ...CI_LABELS, none: 'No checks' };
 
 	const CI_BADGE_CLASSES: Record<CiStatus, string> = {
 		failure: 'text-bg-danger',
@@ -58,51 +63,52 @@
 	];
 
 	const KINDS = Object.keys(KIND_LABELS) as OpenPrKind[];
+	const CI_FILTERS = Object.keys(CI_FILTER_LABELS) as CiFilter[];
 
-	// Every filter is deep-linkable, e.g. `?tab=prs&hide=draft,migration&ci=failure`. `hide`
-	// lists the kinds switched off. `kind` is the older single-kind filter: it is still read, as
-	// "hide every other kind", and dropped from the URL once the page rewrites it.
-	const PARAM_DEFAULTS = { q: '', kind: 'all', hide: '', ci: 'all', sort: 'downloads' };
+	// Every filter is deep-linkable, e.g. `?tab=prs&hide_kind=draft,migration&hide_ci=success`.
+	// `hide_kind` and `hide_ci` list the values switched off. `kind` and `ci` are the older
+	// single-value filters: still read, as "hide every other value", and dropped from the URL once
+	// the page rewrites it.
+	const PARAM_DEFAULTS = {
+		q: '',
+		kind: 'all',
+		hide_kind: '',
+		ci: 'all',
+		hide_ci: '',
+		sort: 'downloads'
+	};
 	const initial = readParams(PARAM_DEFAULTS, {
 		kind: ['all', ...KINDS],
-		ci: ['all', 'none', ...Object.keys(CI_LABELS)],
+		ci: ['all', ...CI_FILTERS],
 		sort: SORT_PRESETS.map((preset) => preset.id)
 	});
 
+	/** The values hidden by a URL's `only` (older single-value filter) or `hide` list. */
+	function initialHidden<T extends string>(all: T[], only: string, hide: string): T[] {
+		if (only !== 'all') return all.filter((value) => value !== only);
+		const listed = hide.split(',');
+		return all.filter((value) => listed.includes(value));
+	}
+
 	let query = $state(initial.q);
-	let hiddenKinds = $state<OpenPrKind[]>(
-		initial.kind === 'all'
-			? KINDS.filter((k) => initial.hide.split(',').includes(k))
-			: KINDS.filter((k) => k !== initial.kind)
-	);
-	let ci = $state(initial.ci as CiStatus | 'none' | 'all');
+	let hiddenKinds = $state(initialHidden(KINDS, initial.kind, initial.hide_kind));
+	let hiddenCi = $state(initialHidden(CI_FILTERS, initial.ci, initial.hide_ci));
 	let sortId = $state(initial.sort);
 
 	$effect(() => {
 		writeParams(
-			{ q: query, kind: 'all', hide: hiddenKinds.join(','), ci, sort: sortId },
+			{
+				q: query,
+				kind: 'all',
+				hide_kind: hiddenKinds.join(','),
+				ci: 'all',
+				hide_ci: hiddenCi.join(','),
+				sort: sortId
+			},
 			PARAM_DEFAULTS
 		);
 	});
 
-	let kindMenuOpen = $state(false);
-	let kindMenu = $state<HTMLDivElement>();
-	let kindButton = $state<HTMLButtonElement>();
-
-	// What the closed Kind button says: "All", "Draft", "All but Draft", "3 of 5 kinds" or "None".
-	const kindSummary = $derived.by(() => {
-		const shownKinds = KINDS.filter((k) => !hiddenKinds.includes(k));
-		if (hiddenKinds.length === 0) return 'All';
-		if (shownKinds.length === 0) return 'None';
-		if (shownKinds.length === 1) return KIND_LABELS[shownKinds[0]];
-		if (hiddenKinds.length === 1) return `All but ${KIND_LABELS[hiddenKinds[0]]}`;
-		return `${shownKinds.length} of ${KINDS.length} kinds`;
-	});
-
-	function setKindShown(value: OpenPrKind, shown: boolean) {
-		// Kept in KINDS order, so the URL is the same whichever order the kinds were toggled in.
-		hiddenKinds = KINDS.filter((k) => (k === value ? !shown : hiddenKinds.includes(k)));
-	}
 	let visible = $state(PAGE_SIZE);
 
 	function sortValue(pr: MaintainerOpenPr, key: SortKey): number | null {
@@ -110,23 +116,44 @@
 		return pr[key];
 	}
 
+	// PRs through each filter on its own; the table shows those through all three.
+	const matchingQuery = $derived.by(() => {
+		const q = query.trim().toLowerCase();
+		if (!q) return prs;
+		return prs.filter(
+			(pr) => scoreText(pr.feedstock, q) !== null || pr.title.toLowerCase().includes(q)
+		);
+	});
+	const kindShown = (pr: MaintainerOpenPr) => !hiddenKinds.includes(pr.kind);
+	const ciShown = (pr: MaintainerOpenPr) => !hiddenCi.includes(pr.ci_status ?? 'none');
+
+	// Each menu counts the PRs that pass every other filter, but not its own: switching a value
+	// back on adds exactly the PRs its count says.
+	const kindOptions = $derived.by(() => {
+		const pool = matchingQuery.filter(ciShown);
+		return KINDS.map((value) => ({
+			value,
+			label: KIND_LABELS[value],
+			count: pool.filter((pr) => pr.kind === value).length
+		}));
+	});
+	const ciOptions = $derived.by(() => {
+		const pool = matchingQuery.filter(kindShown);
+		return CI_FILTERS.map((value) => ({
+			value,
+			label: CI_FILTER_LABELS[value],
+			count: pool.filter((pr) => (pr.ci_status ?? 'none') === value).length
+		}));
+	});
+
 	const counts = $derived({
-		byKind: Object.fromEntries(
-			KINDS.map((k) => [k, prs.filter((pr) => pr.kind === k).length])
-		) as Record<OpenPrKind, number>,
 		human: prs.filter((pr) => pr.kind === 'human').length,
 		failing: prs.filter((pr) => pr.ci_status === 'failure').length,
 		feedstocks: new Set(prs.map((pr) => pr.feedstock)).size
 	});
 
 	const filtered = $derived.by(() => {
-		const q = query.trim().toLowerCase();
-		const rows = prs.filter(
-			(pr) =>
-				!hiddenKinds.includes(pr.kind) &&
-				(ci === 'all' || (ci === 'none' ? pr.ci_status === null : pr.ci_status === ci)) &&
-				(!q || scoreText(pr.feedstock, q) !== null || pr.title.toLowerCase().includes(q))
-		);
+		const rows = matchingQuery.filter((pr) => kindShown(pr) && ciShown(pr));
 		const specs = (SORT_PRESETS.find((preset) => preset.id === sortId) ?? SORT_PRESETS[0]).specs;
 		return rows.sort((a, b) => {
 			for (const { key, dir } of specs) {
@@ -148,7 +175,7 @@
 
 	// Reset pagination whenever the result set changes shape.
 	$effect(() => {
-		void [query, hiddenKinds, ci, sortId];
+		void [query, hiddenKinds, hiddenCi, sortId];
 		visible = PAGE_SIZE;
 	});
 
@@ -158,17 +185,6 @@
 		return `https://github.com/conda-forge/${feedstock}-feedstock`;
 	}
 </script>
-
-<svelte:window
-	onpointerdown={(event) => {
-		if (kindMenuOpen && !kindMenu?.contains(event.target as Node)) kindMenuOpen = false;
-	}}
-	onkeydown={(event) => {
-		if (event.key !== 'Escape' || !kindMenuOpen) return;
-		kindMenuOpen = false;
-		if (kindMenu?.contains(document.activeElement)) kindButton?.focus();
-	}}
-/>
 
 <div class="card text-bg-light mb-4">
 	<div class="card-body">
@@ -205,78 +221,24 @@
 					/>
 				</div>
 				<div class="col-6 col-md-3">
-					<label id="open-pr-filter-kind-label" class="form-label small mb-1" for="open-pr-filter-kind"
-						>Kind</label
-					>
-					<!-- A button styled as a select, opening a panel of switches: several kinds can be
-					     shown at once, e.g. everything but drafts. The panel stays open while switches
-					     are flipped; Escape, a click outside or tabbing away closes it. Styled by hand, not
-					     with Bootstrap's .dropdown classes: Bootstrap's own JS acts on those (e.g. on
-					     Escape) and expects a toggle of its own. -->
-					<div
-						class="position-relative"
-						bind:this={kindMenu}
-						onfocusout={(event) => {
-							const next = event.relatedTarget as Node | null;
-							if (next && !kindMenu?.contains(next)) kindMenuOpen = false;
-						}}
-					>
-						<button
-							id="open-pr-filter-kind"
-							type="button"
-							class="form-select form-select-sm text-start text-truncate"
-							aria-labelledby="open-pr-filter-kind-label open-pr-filter-kind"
-							aria-expanded={kindMenuOpen}
-							aria-controls="open-pr-kind-menu"
-							bind:this={kindButton}
-							onclick={() => (kindMenuOpen = !kindMenuOpen)}
-						>
-							{kindSummary}
-						</button>
-						<div
-							id="open-pr-kind-menu"
-							class="kind-menu mt-1 bg-body border rounded shadow-sm px-3 py-2 text-nowrap"
-							hidden={!kindMenuOpen}
-						>
-							{#each KINDS as value (value)}
-								<div class="form-check form-switch mb-1">
-									<input
-										id="open-pr-kind-{value}"
-										type="checkbox"
-										role="switch"
-										class="form-check-input"
-										checked={!hiddenKinds.includes(value)}
-										onchange={(event) => setKindShown(value, event.currentTarget.checked)}
-									/>
-									<label class="form-check-label" for="open-pr-kind-{value}">
-										{KIND_LABELS[value]}
-										<span class="text-secondary">({formatNumber(counts.byKind[value])})</span>
-									</label>
-								</div>
-							{/each}
-							<hr class="my-2" />
-							<button
-								type="button"
-								class="btn btn-link btn-sm p-0 text-decoration-none"
-								disabled={hiddenKinds.length === 0}
-								onclick={() => (hiddenKinds = [])}
-							>
-								Show all
-							</button>
-						</div>
-					</div>
+					<SwitchDropdown
+						id="open-pr-filter-kind"
+						label="Kind"
+						noun="kinds"
+						options={kindOptions}
+						bind:hidden={hiddenKinds}
+					/>
 				</div>
-				<div class="col-6 col-md-2">
-					<label class="form-label small mb-1" for="open-pr-filter-ci">CI</label>
-					<select id="open-pr-filter-ci" class="form-select form-select-sm" bind:value={ci}>
-						<option value="all">All</option>
-						{#each Object.entries(CI_LABELS) as [value, label] (value)}
-							<option {value}>{label}</option>
-						{/each}
-						<option value="none">No checks</option>
-					</select>
+				<div class="col-6 col-md-3">
+					<SwitchDropdown
+						id="open-pr-filter-ci"
+						label="CI"
+						noun="statuses"
+						options={ciOptions}
+						bind:hidden={hiddenCi}
+					/>
 				</div>
-				<div class="col-12 col-md-4">
+				<div class="col-12 col-md-3">
 					<label class="form-label small mb-1" for="open-pr-sort">Sort by</label>
 					<select id="open-pr-sort" class="form-select form-select-sm" bind:value={sortId}>
 						{#each SORT_PRESETS as preset (preset.id)}
@@ -382,14 +344,5 @@
 <style>
 	.pr-title {
 		min-width: 16rem;
-	}
-
-	/* Drops down over the table, like Bootstrap's dropdown menus. */
-	.kind-menu {
-		position: absolute;
-		top: 100%;
-		left: 0;
-		z-index: 1000;
-		min-width: 100%;
 	}
 </style>

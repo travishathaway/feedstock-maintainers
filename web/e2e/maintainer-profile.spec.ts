@@ -572,14 +572,21 @@ test.describe('open pull requests', () => {
 	const card = (page: Page) =>
 		page.locator('.card', { has: page.getByRole('heading', { name: 'Open pull requests' }) });
 	const rows = (page: Page) => card(page).locator('tbody tr');
-	// Kind is a button opening a panel of switches, one per kind.
-	const kindButton = (page: Page) => card(page).getByRole('button', { name: /^Kind\b/ });
-	const kindSwitch = (page: Page, name: string) =>
+	// Kind and CI are buttons opening a panel of switches, one per value.
+	const filterButton = (page: Page, label: 'Kind' | 'CI') =>
+		card(page).getByRole('button', { name: new RegExp(`^${label}\\b`) });
+	const kindButton = (page: Page) => filterButton(page, 'Kind');
+	const ciButton = (page: Page) => filterButton(page, 'CI');
+	const filterSwitch = (page: Page, name: string) =>
 		card(page).getByRole('switch', { name: new RegExp(`^${name}\\b`) });
-	async function openKindMenu(page: Page) {
-		await kindButton(page).click();
-		await expect(kindButton(page)).toHaveAttribute('aria-expanded', 'true');
+	const kindSwitch = filterSwitch;
+	const ciSwitch = filterSwitch;
+	async function openFilter(page: Page, label: 'Kind' | 'CI') {
+		await filterButton(page, label).click();
+		await expect(filterButton(page, label)).toHaveAttribute('aria-expanded', 'true');
 	}
+	const openKindMenu = (page: Page) => openFilter(page, 'Kind');
+	const openCiMenu = (page: Page) => openFilter(page, 'CI');
 
 	test('says so when no snapshot has been collected', async ({ page }) => {
 		await openWithPrs(page, null, null);
@@ -642,7 +649,7 @@ test.describe('open pull requests', () => {
 	});
 
 	test('every filter is read from the address', async ({ page }) => {
-		await openWithPrs(page, PRS, iso(0), '&q=alpha&hide=human,version_update&ci=pending&sort=name');
+		await openWithPrs(page, PRS, iso(0), '&q=alpha&hide_kind=human,version_update&hide_ci=success,none&sort=name');
 		await expect(card(page).getByLabel('Filter')).toHaveValue('alpha');
 		await expect(kindButton(page)).toHaveText('3 of 5 kinds');
 		await openKindMenu(page);
@@ -650,7 +657,12 @@ test.describe('open pull requests', () => {
 		await expect(kindSwitch(page, 'Version update')).not.toBeChecked();
 		await expect(kindSwitch(page, 'Draft')).toBeChecked();
 		await expect(kindSwitch(page, 'Migration')).toBeChecked();
-		await expect(card(page).getByLabel('CI')).toHaveValue('pending');
+		await expect(ciButton(page)).toHaveText('2 of 4 statuses');
+		await openCiMenu(page);
+		await expect(ciSwitch(page, 'Failing')).toBeChecked();
+		await expect(ciSwitch(page, 'Pending')).toBeChecked();
+		await expect(ciSwitch(page, 'Passing')).not.toBeChecked();
+		await expect(ciSwitch(page, 'No checks')).not.toBeChecked();
 		await expect(card(page).getByLabel('Sort by')).toHaveValue('name');
 		await expect(rows(page)).toHaveCount(1);
 		await expect(rows(page).first()).toContainText('WIP: rework build');
@@ -658,15 +670,17 @@ test.describe('open pull requests', () => {
 
 	test('changing a filter updates the address, and the default drops it', async ({ page }) => {
 		await openWithPrs(page, PRS);
-		await card(page).getByLabel('CI').selectOption({ label: 'No checks' });
+		await openCiMenu(page);
+		await ciSwitch(page, 'Passing').uncheck();
 		await openKindMenu(page);
 		await kindSwitch(page, 'Draft').uncheck();
 		await kindSwitch(page, 'Contributor').uncheck();
 		await card(page).getByLabel('Sort by').selectOption({ label: 'Opened longest ago' });
 		await card(page).getByLabel('Filter').fill('gamma');
-		// Hidden kinds are listed in a fixed order, whichever was switched off first.
-		await expect(page).toHaveURL(/\?tab=prs&ci=none&hide=human,draft&sort=oldest&q=gamma$/);
-		await card(page).getByLabel('CI').selectOption({ label: 'All' });
+		// Hidden values are listed in a fixed order, whichever was switched off first.
+		await expect(page).toHaveURL(/\?tab=prs&hide_ci=success&hide_kind=human,draft&sort=oldest&q=gamma$/);
+		await openCiMenu(page);
+		await card(page).getByRole('button', { name: 'Show all' }).click();
 		await openKindMenu(page);
 		await card(page).getByRole('button', { name: 'Show all' }).click();
 		await card(page).getByLabel('Sort by').selectOption({ label: 'Most downloaded feedstock first' });
@@ -693,7 +707,7 @@ test.describe('open pull requests', () => {
 		await expect(rows(page)).toHaveCount(4);
 		await expect(card(page).getByText('WIP: rework build')).toHaveCount(0);
 		await expect(kindButton(page)).toHaveText('All but Draft');
-		await expect(page).toHaveURL(/\?tab=prs&hide=draft$/);
+		await expect(page).toHaveURL(/\?tab=prs&hide_kind=draft$/);
 
 		// The menu stays open while switches are flipped.
 		await kindSwitch(page, 'Version update').uncheck();
@@ -722,7 +736,7 @@ test.describe('open pull requests', () => {
 	});
 
 	test('says so when every kind is switched off', async ({ page }) => {
-		await openWithPrs(page, PRS, iso(0), '&hide=human,draft,version_update,migration,bot_other');
+		await openWithPrs(page, PRS, iso(0), '&hide_kind=human,draft,version_update,migration,bot_other');
 		await expect(kindButton(page)).toHaveText('None');
 		await expect(card(page)).toContainText('No pull requests match these filters.');
 	});
@@ -732,16 +746,97 @@ test.describe('open pull requests', () => {
 		await expect(rows(page)).toHaveCount(1);
 		await expect(rows(page).first()).toContainText('WIP: rework build');
 		await expect(kindButton(page)).toHaveText('Draft');
-		await expect(page).toHaveURL(/\?tab=prs&hide=human,version_update,migration,bot_other$/);
+		await expect(page).toHaveURL(/\?tab=prs&hide_kind=human,version_update,migration,bot_other$/);
 	});
 
-	test('filters by CI status', async ({ page }) => {
+	test('lists each CI status with its count in the CI menu', async ({ page }) => {
 		await openWithPrs(page, PRS);
-		await card(page).getByLabel('CI').selectOption({ label: 'Failing' });
+		await expect(ciButton(page)).toHaveText('All');
+		await openCiMenu(page);
+		await expect(card(page).locator('label', { hasText: 'Failing' })).toHaveText(/Failing\s*\(2\)/);
+		await expect(card(page).locator('label', { hasText: 'Pending' })).toHaveText(/Pending\s*\(1\)/);
+		await expect(card(page).locator('label', { hasText: 'Passing' })).toHaveText(/Passing\s*\(1\)/);
+		await expect(card(page).locator('label', { hasText: 'No checks' })).toHaveText(/No checks\s*\(1\)/);
+	});
+
+	test('filters by CI status, any combination', async ({ page }) => {
+		await openWithPrs(page, PRS);
+		await openCiMenu(page);
+		await ciSwitch(page, 'Passing').uncheck();
+		await expect(ciButton(page)).toHaveText('All but Passing');
+		await expect(rows(page)).toHaveCount(4);
+		await expect(page).toHaveURL(/\?tab=prs&hide_ci=success$/);
+
+		await ciSwitch(page, 'Pending').uncheck();
+		await ciSwitch(page, 'No checks').uncheck();
+		await expect(ciButton(page)).toHaveText('Failing');
 		await expect(rows(page)).toHaveCount(2);
-		await card(page).getByLabel('CI').selectOption({ label: 'No checks' });
+
+		await ciSwitch(page, 'No checks').check();
+		await ciSwitch(page, 'Failing').uncheck();
+		await expect(ciButton(page)).toHaveText('No checks');
 		await expect(rows(page)).toHaveCount(1);
 		await expect(rows(page).first()).toContainText('gamma');
+	});
+
+	test('each menu counts the PRs the other filters leave', async ({ page }) => {
+		const countOf = (name: string) => card(page).locator('label', { hasText: name });
+		await openWithPrs(page, PRS);
+
+		// Contributor PRs off: the CI counts drop the two of them (one passing, one failing).
+		await openKindMenu(page);
+		await kindSwitch(page, 'Contributor').uncheck();
+		await openCiMenu(page);
+		await expect(countOf('Failing')).toHaveText(/\(1\)/);
+		await expect(countOf('Passing')).toHaveText(/\(0\)/);
+		await expect(countOf('Pending')).toHaveText(/\(1\)/);
+		await expect(countOf('No checks')).toHaveText(/\(1\)/);
+
+		// Failing CI off: the Kind counts drop those PRs. Contributor, though switched off itself,
+		// still counts what switching it back on would add.
+		await ciSwitch(page, 'Failing').uncheck();
+		await openKindMenu(page);
+		await expect(countOf('Contributor')).toHaveText(/\(1\)/);
+		await expect(countOf('Version update')).toHaveText(/\(0\)/);
+		await expect(countOf('Migration')).toHaveText(/\(1\)/);
+
+		// Both menus follow the text filter too.
+		await card(page).getByLabel('Filter').fill('alpha');
+		await openKindMenu(page);
+		await expect(countOf('Contributor')).toHaveText(/\(1\)/);
+		await expect(countOf('Migration')).toHaveText(/\(0\)/);
+		await expect(countOf('Draft')).toHaveText(/\(1\)/);
+	});
+
+	test('reads the older single-status link as hiding every other status', async ({ page }) => {
+		await openWithPrs(page, PRS, iso(0), '&ci=failure');
+		await expect(ciButton(page)).toHaveText('Failing');
+		await expect(rows(page)).toHaveCount(2);
+		await expect(page).toHaveURL(/\?tab=prs&hide_ci=pending,success,none$/);
+	});
+
+	test.describe('on a phone', () => {
+		test.use({ viewport: MOBILE });
+
+		test('filter menus stay on screen', async ({ page }) => {
+			await openWithPrs(page, PRS);
+			for (const label of ['Kind', 'CI'] as const) {
+				await openFilter(page, label);
+				const menu = card(page).locator(`#open-pr-filter-${label.toLowerCase()}-menu`);
+				const box = (await menu.boundingBox())!;
+				expect(box.x).toBeGreaterThanOrEqual(0);
+				expect(box.x + box.width).toBeLessThanOrEqual(MOBILE.width);
+			}
+		});
+	});
+
+	test('only one filter menu is open at a time', async ({ page }) => {
+		await openWithPrs(page, PRS);
+		await openKindMenu(page);
+		await openCiMenu(page);
+		await expect(kindButton(page)).toHaveAttribute('aria-expanded', 'false');
+		await expect(kindSwitch(page, 'Draft')).toBeHidden();
+		await expect(ciSwitch(page, 'Failing')).toBeVisible();
 	});
 
 	test('sorts by dependents, name and age', async ({ page }) => {
