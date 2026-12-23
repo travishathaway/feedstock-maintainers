@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, MOBILE, test } from './fixtures';
 import { findMaintainer, maintainerOverview, maintainerProfile, n } from './data';
 import type {
@@ -82,6 +83,16 @@ test.describe('maintainer profile page', () => {
 		await page.getByRole('link', { name: /Maintainer statistics/ }).click();
 		await expect(page).toHaveURL(/\/$/);
 		await expect(page.getByRole('heading', { name: 'Maintainer statistics' })).toBeVisible();
+	});
+
+	test('exports the whole profile as a JSON file', async ({ page }) => {
+		const downloading = page.waitForEvent('download');
+		await page.getByRole('button', { name: 'Export JSON' }).click();
+		const download = await downloading;
+		expect(download.suggestedFilename()).toBe(`${login}.json`);
+		const text = await readFile(await download.path(), 'utf8');
+		expect(JSON.parse(text)).toEqual(profile);
+		expect(text).toContain('\n  "login": '); // pretty-printed, for reading as well as parsing
 	});
 
 	test('shows the header and the key numbers', async ({ page }) => {
