@@ -46,8 +46,14 @@ describe('withParams', () => {
 		expect(url.search).toBe('?tab=feedstocks');
 	});
 
+	it('keeps commas literal, so list values stay readable', () => {
+		const url = withParams(new URL('https://x.test/m/a?tab=prs'), { q: 'a,b', health: 'all', sole: false }, DEFAULTS);
+		expect(url.search).toBe('?tab=prs&q=a,b');
+		expect(parseParams(url.search, DEFAULTS, CHOICES).q).toBe('a,b');
+	});
+
 	it('round-trips through parseParams', () => {
-		const values = { q: 'a b&c', health: 'quiet', sole: true };
+		const values = { q: 'a b&c,d', health: 'quiet', sole: true };
 		const url = withParams(new URL('https://x.test/'), values, DEFAULTS);
 		expect(parseParams(url.search, DEFAULTS, CHOICES)).toEqual(values);
 	});
