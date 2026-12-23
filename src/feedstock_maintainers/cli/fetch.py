@@ -23,7 +23,7 @@ from rich.progress import (
     TransferSpeedColumn,
 )
 
-from .. import activity, health_signals, open_prs, site_fetch, teams
+from .. import activity, health_signals, main_ci, open_prs, site_fetch, teams
 from .. import feedstock_count_history as fch
 from ..cache import RecipeCache
 from ..github import (
@@ -1474,6 +1474,136 @@ def fetch_open_prs(
     pr_count = sum(len(prs) for prs in payload["feedstocks"].values())
     console.print(
         f"[green]Done.[/] {pr_count} open PRs across {len(payload['feedstocks'])} feedstocks "
+        f"written to {output}"
+    )
+
+
+@fetch.command("main-ci")
+@click.option(
+    "--maintainers-file",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=Path("maintainers.json"),
+    show_default=True,
+    help="Path to the maintainers JSON file (as produced by `generate maintainers`); its keys "
+    "are the feedstocks to check.",
+)
+@click.option(
+    "--output",
+    "-o",
+    type=click.Path(path_type=Path, dir_okay=False),
+    default=Path("main-ci.json"),
+    show_default=True,
+    help="Path to write the default-branch CI snapshot to (replaced, not merged).",
+)
+@click.option(
+    "--batch-size",
+    type=click.IntRange(min=1, max=100),
+    default=main_ci.DEFAULT_BATCH_SIZE,
+    show_default=True,
+    help="Feedstocks per GraphQL request. Larger batches risk GitHub's 10-second query timeout.",
+)
+@click.option(
+    "--max-in-flight",
+    type=click.IntRange(min=1),
+    default=3,
+    show_default=True,
+    help="Most GraphQL requests in flight at once.",
+)
+@click.option(
+    "--retries",
+    type=click.IntRange(min=0),
+    default=4,
+    show_default=True,
+    help="Retries for transient errors (403/429/499/5xx/network) per request.",
+)
+@click.option(
+    "--timeout",
+    type=click.FloatRange(min=0, min_open=True),
+    default=60.0,
+    show_default=True,
+    help="Per-request timeout in seconds.",
+)
+@click.option(
+    "--token",
+    default=None,
+    help="GitHub token (required: GraphQL has no anonymous access). Defaults to $GITHUB_TOKEN, "
+    "then $GH_TOKEN, then `gh auth token`; prefer those over this flag so the token doesn't end "
+    "up in your shell history.",
+)
+@click.option(
+    "--rate-limit",
+    "requests_per_second",
+    type=click.FloatRange(min=0),
+    default=1.0,
+    show_default=True,
+    help="Steady-state cap on GraphQL requests/second. Pass 0 to disable pacing entirely.",
+)
+def fetch_main_ci(
+    maintainers_file: Path,
+    output: Path,
+    batch_size: int,
+    max_in_flight: int,
+    retries: int,
+    timeout: float,
+    token: str | None,
+    requests_per_second: float,
+) -> None:
+    """Snapshot the CI status of the latest commit on every feedstock's default branch.
+
+    Reads the feedstock names from --maintainers-file and records, per feedstock, the default
+    branch, its head commit and that commit's combined CI state (passing, failing, pending, or
+    none when the commit has no checks). Archived and empty feedstocks are left out.
+    `generate site-data` lists each maintainer's failing feedstocks on their profile. Each run
+    replaces --output entirely; on failure the existing file is left untouched.
+    """
+    console = Console()
+    try:
+        token = site_fetch.resolve_token(token)
+    except site_fetch.SiteFetchError:
+        raise click.UsageError(
+            "fetch main-ci needs a GitHub token: pass --token, set GITHUB_TOKEN or GH_TOKEN, "
+            "or log in with `gh auth login`."
+        ) from None
+
+    feedstocks = list(json.loads(maintainers_file.read_text(encoding="utf-8")))
+
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        TimeElapsedColumn(),
+        console=console,
+        transient=True,
+    ) as progress:
+        task = progress.add_task("Fetching default-branch CI status...", total=None)
+
+        def on_step(description: str) -> None:
+            progress.update(task, description=description + "...")
+            if not console.is_terminal:  # e.g. CI logs: the spinner never renders there
+                console.print(description)
+
+        try:
+            payload = asyncio.run(
+                main_ci.run_main_ci_fetch(
+                    feedstocks,
+                    token,
+                    batch_size=batch_size,
+                    requests_per_second=requests_per_second,
+                    max_in_flight=max_in_flight,
+                    retries=retries,
+                    timeout=timeout,
+                    on_step=on_step,
+                )
+            )
+        except FetchError as exc:
+            raise click.ClickException(
+                f"default-branch CI sweep failed, {output} left unchanged: {exc}"
+            ) from exc
+
+    _atomic_write(output, payload)
+    records = payload["feedstocks"].values()
+    failing = sum(1 for record in records if record["ci_status"] == "failure")
+    console.print(
+        f"[green]Done.[/] Default-branch CI for {len(records)} feedstocks ({failing} failing) "
         f"written to {output}"
     )
 

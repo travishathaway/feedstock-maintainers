@@ -359,7 +359,8 @@ async def _post_graphql(
                 last_exc = FetchError(
                     f"HTTP {response.status_code} for {_GRAPHQL_URL}: {_body_snippet(response)}"
                 )
-            elif response.status_code >= 500:
+            # 499: GitHub abandoned a query that ran too long (empty body) -- as transient as a 502.
+            elif response.status_code >= 500 or response.status_code == 499:
                 last_exc = FetchError(
                     f"HTTP {response.status_code} for {_GRAPHQL_URL}: {_body_snippet(response)}"
                 )

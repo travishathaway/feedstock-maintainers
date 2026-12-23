@@ -1184,6 +1184,7 @@ def test_maintainer_profile_feedstock_rows_ranked_by_downloads():
         "downloads_last_month": 40,
         "dependent_feedstock_count": None,
         "open_pr_count": 2,
+        "main_ci_status": None,
         "health_score": 91.5,
         "health_tier": "active",
         "last_activity_at": "2026-11-01T00:00:00Z",
@@ -1209,6 +1210,7 @@ def test_maintainer_profile_feedstock_rows_open_pr_count_none_without_snapshot()
     )
     (row,) = profiles["alice"]["feedstocks"]
     assert row["open_pr_count"] is None
+    assert row["main_ci_status"] is None
     assert row["maintainer_count"] == 1
     assert row["activity_events"] is None
 
@@ -1367,3 +1369,100 @@ def test_feedstock_count_percentile_is_floored_never_100():
     )
     # 2 of 3 maintain fewer: 66.67% floors to 66.6, not 66.7.
     assert profiles["top"]["stats"]["feedstock_count_percentile"] == 66.6
+
+
+def _ci(status, committed_at="2026-11-01T00:00:00Z", branch="main"):
+    return {
+        "branch": branch,
+        "sha": f"{status or 'none'}0123456789",
+        "committed_at": committed_at,
+        "ci_status": status,
+    }
+
+
+def test_maintainer_profile_main_ci_is_none_without_snapshot():
+    profiles = dict(
+        build_maintainer_profiles(
+            {"widget": ["alice"]}, {"alice": _info("alice")}, _maintainer_graph([]), {}
+        )
+    )
+    assert profiles["alice"]["main_ci"] is None
+
+
+def test_maintainer_profile_main_ci_lists_only_failing_maintained_feedstocks():
+    maintainers = {
+        "widget": ["alice"],
+        "gadget": ["alice"],
+        "quiet": ["alice"],
+        "pending": ["alice"],
+        "other": ["bob"],
+    }
+    main_ci = {
+        "fetched_at": "2026-12-01T00:00:00Z",
+        "feedstocks": {
+            "widget": _ci("failure"),
+            "gadget": _ci("success"),
+            "quiet": _ci(None),  # head commit has no checks: not counted as checked
+            "pending": _ci("pending"),
+            "other": _ci("failure"),  # bob's, not alice's
+        },
+    }
+    priority = build_feedstock_priority(
+        {}, {"widget": {"2026-11": 9}}, {"widget": {"transitive_dependents": 2}}
+    )
+    profiles = dict(
+        build_maintainer_profiles(
+            maintainers,
+            {"alice": _info("alice"), "bob": _info("bob")},
+            _maintainer_graph([]),
+            {},
+            None,
+            priority,
+            main_ci=main_ci,
+        )
+    )
+
+    summary = profiles["alice"]["main_ci"]
+    assert summary["fetched_at"] == "2026-12-01T00:00:00Z"
+    assert summary["checked"] == 3  # widget, gadget, pending
+    assert summary["failing"] == [
+        {
+            "feedstock": "widget",
+            **_ci("failure"),
+            "downloads_last_month": 9,
+            "dependent_feedstock_count": 2,
+        }
+    ]
+    # Open PRs and default-branch CI are independent snapshots.
+    assert profiles["alice"]["open_prs"] is None
+
+
+def test_maintainer_profile_main_ci_feedstocks_missing_from_snapshot_are_skipped():
+    # Archived/empty feedstocks are left out of main-ci.json entirely.
+    main_ci = {"fetched_at": "2026-12-01T00:00:00Z", "feedstocks": {}}
+    profiles = dict(
+        build_maintainer_profiles(
+            {"widget": ["alice"]},
+            {"alice": _info("alice")},
+            _maintainer_graph([]),
+            {},
+            main_ci=main_ci,
+        )
+    )
+    assert profiles["alice"]["main_ci"] == {
+        "fetched_at": "2026-12-01T00:00:00Z",
+        "checked": 0,
+        "failing": [],
+    }
+
+
+def test_maintainer_profile_feedstock_rows_carry_default_branch_ci_status():
+    main_ci = {
+        "fetched_at": "2026-12-01T00:00:00Z",
+        "feedstocks": {"widget": _ci("failure"), "gizmo": _ci("success"), "quiet": _ci(None)},
+    }
+    rows = {row["name"]: row for row in _rich_profiles(main_ci=main_ci)["alice"]["feedstocks"]}
+    assert rows["widget"]["main_ci_status"] == "failure"
+    assert rows["gizmo"]["main_ci_status"] == "success"
+    # Archived/empty feedstocks are left out of main-ci.json; no CI result either way.
+    assert rows["gadget"]["main_ci_status"] is None

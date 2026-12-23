@@ -1174,6 +1174,15 @@ def generate_feedstock_health(
     "open_prs: null.",
 )
 @click.option(
+    "--main-ci-file",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=Path("main-ci.json"),
+    show_default=True,
+    help="Path to the default-branch CI snapshot (as produced by `fetch main-ci`). Skipped with "
+    "a warning (not an error) if it doesn't exist yet -- maintainer profiles then have "
+    "main_ci: null.",
+)
+@click.option(
     "--output-dir",
     "-o",
     type=click.Path(path_type=Path, file_okay=False),
@@ -1200,6 +1209,7 @@ def generate_site_data(
     feedstock_count_history_file: Path,
     maintainer_countries_file: Path,
     open_prs_file: Path,
+    main_ci_file: Path,
     output_dir: Path,
 ) -> None:
     """Build small, page-ready JSON payloads for the statistics/profile pages.
@@ -1250,6 +1260,9 @@ def generate_site_data(
         open_prs_file, console, "maintainer profiles will have open_prs: null"
     )
     open_prs_by_feedstock = open_prs_data.get("feedstocks") if open_prs_data else None
+    main_ci_data = _load_json_if_exists(
+        main_ci_file, console, "maintainer profiles will have main_ci: null"
+    )
 
     generated_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -1299,6 +1312,7 @@ def generate_site_data(
         feedstock_health=feedstock_health_data.get("feedstocks", {}),
         listed_counts=listed_counts_data,
         normalized_package_downloads=normalized_downloads,
+        main_ci=main_ci_data or None,
     ):
         profile["open_prs_fetched_at"] = open_prs_data.get("fetched_at")
         maintainer_logins.append(login)

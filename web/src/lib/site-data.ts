@@ -93,6 +93,9 @@ export interface MaintainerProfile {
 	// profiles generated before these fields existed still load.
 	feedstocks?: MaintainerFeedstockRow[];
 	stats?: MaintainerStats;
+	// CI on the latest default-branch commit of this maintainer's feedstocks. null means no
+	// snapshot has been collected yet. Optional so older profiles still load.
+	main_ci?: MaintainerMainCi | null;
 }
 
 export interface MaintainerFeedstockRow {
@@ -106,6 +109,9 @@ export interface MaintainerFeedstockRow {
 	dependent_feedstock_count: number | null;
 	// null without an open-PR snapshot.
 	open_pr_count: number | null;
+	// CI on the default branch's head commit; null without a CI snapshot or a CI result there.
+	// Optional so profiles generated before this field existed still load.
+	main_ci_status?: CiStatus | null;
 	// null outside the (popularity-thresholded) health tier -- "not scored", not unhealthy.
 	health_score: number | null;
 	health_tier: HealthTier | null;
@@ -140,6 +146,26 @@ export interface MaintainerStats {
 	maintainer_count_buckets: { label: string; count: number }[];
 	// Share of maintainers (0-100) maintaining strictly fewer feedstocks.
 	feedstock_count_percentile: number | null;
+}
+
+export interface MaintainerMainCi {
+	// When the snapshot was taken (ISO 8601).
+	fetched_at: string | null;
+	// Feedstocks whose head commit has any CI result (commits without checks are not counted).
+	checked: number;
+	failing: FailingMainCiRow[];
+}
+
+export interface FailingMainCiRow {
+	feedstock: string;
+	// Default branch name, usually "main".
+	branch: string | null;
+	// Head commit of the default branch, whose CI failed.
+	sha: string;
+	committed_at: string | null;
+	ci_status: 'failure';
+	downloads_last_month: number;
+	dependent_feedstock_count: number | null;
 }
 
 export type OpenPrKind = 'human' | 'draft' | 'version_update' | 'migration' | 'bot_other';
