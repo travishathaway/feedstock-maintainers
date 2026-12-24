@@ -5,7 +5,10 @@ from __future__ import annotations
 import json
 import shutil
 from pathlib import Path
+from typing import Any
 
+import rich_click as click
+from click.core import ParameterSource
 from rich.console import Console
 from rich.progress import (
     BarColumn,
@@ -69,7 +72,54 @@ def _load_json_if_exists(path: Path, console: Console, label: str) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-REPODATA_CACHE_DIR = Path("repodata_cache")
+# Where `fsm --data-dir` (or FSM_DATA_DIR, or `[data] dir` in fsm.toml) is kept for the commands
+# of one invocation. `ctx.meta` is shared by every context of an invocation, so subcommands can
+# read what the root group stored without any module-level state.
+DATA_DIR_META = "feedstock_maintainers.data_dir"
+DATA_DIR_SOURCE_META = "feedstock_maintainers.data_dir_source"  # "flag" | "environment" | "config"
+CONFIG_META = "feedstock_maintainers.config"  # the loaded `config.Config`
+
+
+def current_data_dir() -> Path | None:
+    """The data folder of the running `fsm` invocation, or None (files live in the cwd)."""
+    ctx = click.get_current_context(silent=True)
+    if ctx is None:
+        return None
+    return ctx.meta.get(DATA_DIR_META)
+
+
+def in_data_dir(name: str | Path) -> Path:
+    """`name` inside the current data folder, or `name` unchanged when there is none."""
+    root = current_data_dir()
+    return Path(name) if root is None else root / name
+
+
+class DataPath(click.Path):
+    """A `click.Path` whose *default* is looked up inside the data folder.
+
+    Only a value that came from the option's built-in default is moved: anything given on the
+    command line, by an environment variable or by fsm.toml is used exactly as given. The
+    `exists`/`file_okay`/`dir_okay` checks run on the moved path, so `exists=True` checks the
+    file that will really be read.
+    """
+
+    def convert(self, value: Any, param: click.Parameter | None, ctx: click.Context | None) -> Any:
+        if (
+            ctx is not None
+            and param is not None
+            and param.name is not None
+            and ctx.get_parameter_source(param.name) is ParameterSource.DEFAULT
+            and not Path(value).is_absolute()
+        ):
+            root = ctx.meta.get(DATA_DIR_META)
+            if root is not None:
+                value = root / value
+        return super().convert(value, param, ctx)
+
+
+def repodata_cache_dir() -> Path:
+    """Where downloaded repodata is cached: `repodata_cache/` in the data folder (or cwd)."""
+    return in_data_dir("repodata_cache")
 
 
 async def _run_fetch_repodata(
@@ -98,5 +148,5 @@ async def _run_fetch_repodata(
             platforms,
             timeout,
             on_progress=on_progress,
-            cache_dir=REPODATA_CACHE_DIR if use_cache else None,
+            cache_dir=repodata_cache_dir() if use_cache else None,
         )

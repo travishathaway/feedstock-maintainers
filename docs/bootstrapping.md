@@ -17,7 +17,34 @@ export GITHUB_TOKEN='ghp_...'    # see "GitHub token" in the README
 `fetch team-members` needs a token that can read the conda-forge org's teams. Use
 `TEAM_READ_TOKEN` for that step if your normal token can't.
 
-All files are written to the current directory unless you pass `--output`/`-o`.
+## Data folder and `fsm.toml`
+
+By default every file is read from and written to the current directory. To keep them together
+in one folder instead, pass `fsm --data-dir DIR …` (before the subcommand), set
+`FSM_DATA_DIR`, or create a config file:
+
+```sh
+fsm config init        # writes a commented ./fsm.toml with [data] dir = "data"
+fsm config validate    # checks sections, keys, command and option names, values
+fsm config show        # what is in effect, and where each value comes from
+```
+
+`fsm` uses the nearest `fsm.toml` in the current directory or a parent (`--config PATH` or
+`FSM_CONFIG` to pick one, `--no-config` to ignore it). Relative paths in it are relative to the
+file. Besides the data folder it holds the repodata platforms (`[repodata] platforms`, the default
+`--platform` list) and per-command defaults:
+
+```toml
+[commands.fetch.maintainer-info]
+concurrency = 10
+rate-limit = 1.0
+```
+
+A value comes from, highest first: a command-line flag, an environment variable, `fsm.toml`, the
+built-in default. The data folder only changes *default* paths: a path you pass explicitly (e.g.
+`--output x.json`) is used as given. Tokens never go in `fsm.toml`; keep using `GITHUB_TOKEN`.
+
+The commands below show the paths as they are without a data folder.
 
 ## Dependency overview
 

@@ -39,6 +39,7 @@ from ..site_data import (
 )
 from ..teams import listed_maintainer_counts
 from ._shared import (
+    DataPath,
     _atomic_write,
     _copy_if_exists,
     _load_json_if_exists,
@@ -56,7 +57,7 @@ def generate() -> None:
 @generate.command("maintainers")
 @click.option(
     "--cache-dir",
-    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    type=DataPath(exists=True, file_okay=False, path_type=Path),
     default=Path("recipe_cache"),
     show_default=True,
     help="Directory previously populated by `fetch`.",
@@ -64,21 +65,21 @@ def generate() -> None:
 @click.option(
     "--output",
     "-o",
-    type=click.Path(path_type=Path, dir_okay=False),
+    type=DataPath(path_type=Path, dir_okay=False),
     default=Path("maintainers.json"),
     show_default=True,
     help="Path to write the maintainers JSON file.",
 )
 @click.option(
     "--package-names-output",
-    type=click.Path(path_type=Path, dir_okay=False),
+    type=DataPath(path_type=Path, dir_okay=False),
     default=Path("package-names.json"),
     show_default=True,
     help="Path to write each feedstock's real, installable conda package name(s).",
 )
 @click.option(
     "--license-output",
-    type=click.Path(path_type=Path, dir_okay=False),
+    type=DataPath(path_type=Path, dir_okay=False),
     default=Path("licenses.json"),
     show_default=True,
     help="Path to write each feedstock's declared license.",
@@ -137,14 +138,14 @@ def generate_maintainers(
 @generate.command("maintainer-history-append")
 @click.option(
     "--maintainers-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("maintainers.json"),
     show_default=True,
     help="Path to the maintainers JSON file (as produced by `generate maintainers`).",
 )
 @click.option(
     "--history-file",
-    type=click.Path(path_type=Path, dir_okay=False),
+    type=DataPath(path_type=Path, dir_okay=False),
     default=Path("maintainer-history.json"),
     show_default=True,
     help="Path to the monthly time series to append/update (as produced by `fetch "
@@ -186,7 +187,7 @@ def generate_maintainer_history_append(
 @generate.command("feedstock-count-append")
 @click.option(
     "--maintainers-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("maintainers.json"),
     show_default=True,
     help="Path to the maintainers JSON file (as produced by `generate maintainers`) -- its key "
@@ -194,7 +195,7 @@ def generate_maintainer_history_append(
 )
 @click.option(
     "--history-file",
-    type=click.Path(path_type=Path, dir_okay=False),
+    type=DataPath(path_type=Path, dir_okay=False),
     default=Path("feedstock-count-history.json"),
     show_default=True,
     help="Path to the monthly time series to append/update (as produced by `fetch "
@@ -235,21 +236,21 @@ def generate_feedstock_count_append(
 @generate.command("maintainer-graph")
 @click.option(
     "--maintainers-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("maintainers.json"),
     show_default=True,
     help="Path to the maintainers JSON file (as produced by `generate maintainers`).",
 )
 @click.option(
     "--maintainer-info-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("maintainer-info.json"),
     show_default=True,
     help="Path to per-maintainer GitHub user info (as produced by `fetch maintainer-info`).",
 )
 @click.option(
     "--feedstock-activity-file",
-    type=click.Path(dir_okay=False, path_type=Path),
+    type=DataPath(dir_okay=False, path_type=Path),
     default=Path("feedstock-activity.json"),
     show_default=True,
     help="Path to feedstock activity data (as produced by `generate feedstock-activity`). Skipped "
@@ -259,7 +260,7 @@ def generate_feedstock_count_append(
 @click.option(
     "--output",
     "-o",
-    type=click.Path(path_type=Path, dir_okay=False),
+    type=DataPath(path_type=Path, dir_okay=False),
     default=Path("maintainer-graph.json"),
     show_default=True,
     help="Path to write the graphology-format maintainer collaboration graph JSON.",
@@ -307,7 +308,7 @@ def generate_maintainer_graph_data(
 @generate.command("maintainer-countries")
 @click.option(
     "--maintainer-info-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("maintainer-info.json"),
     show_default=True,
     help="Path to per-maintainer GitHub user info (as produced by `fetch maintainer-info`).",
@@ -315,7 +316,7 @@ def generate_maintainer_graph_data(
 @click.option(
     "--output",
     "-o",
-    type=click.Path(path_type=Path, dir_okay=False),
+    type=DataPath(path_type=Path, dir_okay=False),
     default=Path("maintainer-countries.json"),
     show_default=True,
     help="Path to write the country tally JSON file.",
@@ -380,14 +381,14 @@ def generate_maintainer_countries(
 @generate.command("listed-maintainer-counts")
 @click.option(
     "--maintainers-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("maintainers.json"),
     show_default=True,
     help="Path to the maintainers JSON file (as produced by `generate maintainers`).",
 )
 @click.option(
     "--team-members-file",
-    type=click.Path(dir_okay=False, path_type=Path),
+    type=DataPath(dir_okay=False, path_type=Path),
     default=Path("team-members.json"),
     show_default=True,
     help="Transient team handle -> members file (from `fetch team-members`). Never publish or "
@@ -396,7 +397,7 @@ def generate_maintainer_countries(
 @click.option(
     "--output",
     "-o",
-    type=click.Path(path_type=Path, dir_okay=False),
+    type=DataPath(path_type=Path, dir_okay=False),
     default=Path("listed-maintainer-counts.json"),
     show_default=True,
     help="Path to write the {feedstock: number of distinct people} JSON file.",
@@ -421,14 +422,14 @@ def generate_listed_maintainer_counts(
 @generate.command("package-maintainers")
 @click.option(
     "--package-names-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("package-names.json"),
     show_default=True,
     help="Path to the package names JSON file (as produced by `generate maintainers`).",
 )
 @click.option(
     "--maintainers-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("maintainers.json"),
     show_default=True,
     help="Path to the maintainers JSON file (as produced by `generate maintainers`).",
@@ -436,7 +437,7 @@ def generate_listed_maintainer_counts(
 @click.option(
     "--output",
     "-o",
-    type=click.Path(path_type=Path, dir_okay=False),
+    type=DataPath(path_type=Path, dir_okay=False),
     default=Path("package-maintainers.json"),
     show_default=True,
     help="Path to write the package -> maintainers JSON file.",
@@ -474,7 +475,7 @@ def generate_package_maintainers(
 @click.option(
     "--output",
     "-o",
-    type=click.Path(path_type=Path, dir_okay=False),
+    type=DataPath(path_type=Path, dir_okay=False),
     default=Path("package-graph.json"),
     show_default=True,
     help="Path to write the graphology-format packages graph JSON.",
@@ -490,8 +491,8 @@ def generate_package_maintainers(
     "--no-repodata-cache",
     is_flag=True,
     default=False,
-    help="Always re-download repodata instead of reusing ./repodata_cache (entries younger than "
-    "an hour are reused as-is; older ones are revalidated by ETag).",
+    help="Always re-download repodata instead of reusing repodata_cache/ in the data folder "
+    "(entries younger than an hour are reused as-is; older ones are revalidated by ETag).",
 )
 def generate_package_graph_data(
     platforms: tuple[str, ...], output: Path, timeout: float, no_repodata_cache: bool
@@ -548,7 +549,7 @@ def generate_package_graph_data(
 @click.option(
     "--output",
     "-o",
-    type=click.Path(path_type=Path, dir_okay=False),
+    type=DataPath(path_type=Path, dir_okay=False),
     default=Path("transitive-dependencies.json"),
     show_default=True,
     help="Path to write the full ranked list as JSON.",
@@ -572,8 +573,8 @@ def generate_package_graph_data(
     "--no-repodata-cache",
     is_flag=True,
     default=False,
-    help="Always re-download repodata instead of reusing ./repodata_cache (entries younger than "
-    "an hour are reused as-is; older ones are revalidated by ETag).",
+    help="Always re-download repodata instead of reusing repodata_cache/ in the data folder "
+    "(entries younger than an hour are reused as-is; older ones are revalidated by ETag).",
 )
 def generate_transitive_dependencies(
     platforms: tuple[str, ...], output: Path, top: int, timeout: float, no_repodata_cache: bool
@@ -643,14 +644,14 @@ def generate_transitive_dependencies(
 @generate.command("maintainer-coverage")
 @click.option(
     "--transitive-dependencies-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("transitive-dependencies.json"),
     show_default=True,
     help="Path to the ranking JSON file (as produced by `generate transitive-dependencies`).",
 )
 @click.option(
     "--package-maintainers-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("package-maintainers.json"),
     show_default=True,
     help="Path to the package -> maintainers JSON file (as produced by "
@@ -659,7 +660,7 @@ def generate_transitive_dependencies(
 @click.option(
     "--output",
     "-o",
-    type=click.Path(path_type=Path, dir_okay=False),
+    type=DataPath(path_type=Path, dir_okay=False),
     default=Path("maintainer-coverage.json"),
     show_default=True,
     help="Path to write the full stats + ranked list as JSON.",
@@ -721,21 +722,21 @@ def generate_maintainer_coverage(
 @generate.command("feedstock-tiers")
 @click.option(
     "--package-names-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("package-names.json"),
     show_default=True,
     help="Path to the package names JSON file (as produced by `generate maintainers`).",
 )
 @click.option(
     "--package-downloads-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("package-downloads.json"),
     show_default=True,
     help="Path to monthly package download totals (as produced by `fetch package-downloads`).",
 )
 @click.option(
     "--transitive-dependencies-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("transitive-dependencies.json"),
     show_default=True,
     help="Path to the ranking JSON file (as produced by `generate transitive-dependencies`).",
@@ -743,7 +744,7 @@ def generate_maintainer_coverage(
 @click.option(
     "--output",
     "-o",
-    type=click.Path(path_type=Path, dir_okay=False),
+    type=DataPath(path_type=Path, dir_okay=False),
     default=Path("feedstock-tiers.json"),
     show_default=True,
     help="Path to write the feedstock tiers JSON file.",
@@ -808,7 +809,7 @@ def generate_feedstock_tiers(
 @generate.command("feedstock-activity")
 @click.option(
     "--raw-file",
-    type=click.Path(dir_okay=False, path_type=Path),
+    type=DataPath(dir_okay=False, path_type=Path),
     default=Path("feedstock-activity-raw.json"),
     show_default=True,
     help="Path to the raw per-feedstock activity events file (as produced by `fetch "
@@ -816,7 +817,7 @@ def generate_feedstock_tiers(
 )
 @click.option(
     "--maintainers-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("maintainers.json"),
     show_default=True,
     help="Path to the maintainers JSON file (as produced by `generate maintainers`).",
@@ -824,7 +825,7 @@ def generate_feedstock_tiers(
 @click.option(
     "--output",
     "-o",
-    type=click.Path(path_type=Path, dir_okay=False),
+    type=DataPath(path_type=Path, dir_okay=False),
     default=Path("feedstock-activity.json"),
     show_default=True,
     help="Path to write the final, window-pruned feedstock activity JSON file.",
@@ -883,7 +884,7 @@ def generate_feedstock_activity(
 @generate.command("feedstock-health")
 @click.option(
     "--signals-file",
-    type=click.Path(dir_okay=False, path_type=Path),
+    type=DataPath(dir_okay=False, path_type=Path),
     default=Path("feedstock-health-signals-raw.json"),
     show_default=True,
     help="Raw signals file from `fetch feedstock-health-signals`. Skipped with a warning if it "
@@ -891,42 +892,42 @@ def generate_feedstock_activity(
 )
 @click.option(
     "--maintainers-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("maintainers.json"),
     show_default=True,
     help="Path to the maintainers JSON file (as produced by `generate maintainers`).",
 )
 @click.option(
     "--activity-raw-file",
-    type=click.Path(dir_okay=False, path_type=Path),
+    type=DataPath(dir_okay=False, path_type=Path),
     default=Path("feedstock-activity-raw.json"),
     show_default=True,
     help="Raw merged-PR activity (for the last human merge). Optional.",
 )
 @click.option(
     "--activity-file",
-    type=click.Path(dir_okay=False, path_type=Path),
+    type=DataPath(dir_okay=False, path_type=Path),
     default=Path("feedstock-activity.json"),
     show_default=True,
     help="Processed activity (for active maintainer counts). Optional.",
 )
 @click.option(
     "--package-names-file",
-    type=click.Path(dir_okay=False, path_type=Path),
+    type=DataPath(dir_okay=False, path_type=Path),
     default=Path("package-names.json"),
     show_default=True,
     help="Feedstock -> package names, used to join dependency exposure. Optional.",
 )
 @click.option(
     "--transitive-dependencies-file",
-    type=click.Path(dir_okay=False, path_type=Path),
+    type=DataPath(dir_okay=False, path_type=Path),
     default=Path("transitive-dependencies.json"),
     show_default=True,
     help="Dependency ranking from `generate transitive-dependencies`. Optional.",
 )
 @click.option(
     "--listed-counts-file",
-    type=click.Path(dir_okay=False, path_type=Path),
+    type=DataPath(dir_okay=False, path_type=Path),
     default=Path("listed-maintainer-counts.json"),
     show_default=True,
     help="Feedstock -> head count including team members (from `generate "
@@ -935,7 +936,7 @@ def generate_feedstock_activity(
 @click.option(
     "--output",
     "-o",
-    type=click.Path(path_type=Path, dir_okay=False),
+    type=DataPath(path_type=Path, dir_okay=False),
     default=Path("feedstock-health.json"),
     show_default=True,
     help="Path to write the feedstock health JSON file.",
@@ -1039,35 +1040,35 @@ def generate_feedstock_health(
 @generate.command("site-data")
 @click.option(
     "--maintainers-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("maintainers.json"),
     show_default=True,
     help="Path to the maintainers JSON file (as produced by `generate maintainers`).",
 )
 @click.option(
     "--maintainer-info-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("maintainer-info.json"),
     show_default=True,
     help="Path to per-maintainer GitHub user info (as produced by `fetch maintainer-info`).",
 )
 @click.option(
     "--maintainer-graph-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("maintainer-graph.json"),
     show_default=True,
     help="Path to the maintainer collaboration graph (as produced by `generate maintainer-graph`).",
 )
 @click.option(
     "--package-names-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("package-names.json"),
     show_default=True,
     help="Path to the package names JSON file (as produced by `generate maintainers`).",
 )
 @click.option(
     "--package-maintainers-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("package-maintainers.json"),
     show_default=True,
     help="Path to the package -> maintainers JSON file (as produced by "
@@ -1075,28 +1076,28 @@ def generate_feedstock_health(
 )
 @click.option(
     "--package-downloads-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("package-downloads.json"),
     show_default=True,
     help="Path to monthly package download totals (as produced by `fetch package-downloads`).",
 )
 @click.option(
     "--package-graph-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("package-graph.json"),
     show_default=True,
     help="Path to the package dependency graph (as produced by `generate package-graph`).",
 )
 @click.option(
     "--transitive-dependencies-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("transitive-dependencies.json"),
     show_default=True,
     help="Path to the ranking JSON file (as produced by `generate transitive-dependencies`).",
 )
 @click.option(
     "--license-file",
-    type=click.Path(dir_okay=False, path_type=Path),
+    type=DataPath(dir_okay=False, path_type=Path),
     default=Path("licenses.json"),
     show_default=True,
     help="Path to each feedstock's declared license (as produced by `generate maintainers "
@@ -1104,7 +1105,7 @@ def generate_feedstock_health(
 )
 @click.option(
     "--feedstock-activity-file",
-    type=click.Path(dir_okay=False, path_type=Path),
+    type=DataPath(dir_okay=False, path_type=Path),
     default=Path("feedstock-activity.json"),
     show_default=True,
     help="Path to feedstock activity data (as produced by `generate feedstock-activity`). Skipped "
@@ -1113,7 +1114,7 @@ def generate_feedstock_health(
 )
 @click.option(
     "--listed-counts-file",
-    type=click.Path(dir_okay=False, path_type=Path),
+    type=DataPath(dir_okay=False, path_type=Path),
     default=Path("listed-maintainer-counts.json"),
     show_default=True,
     help="Feedstock -> head count including team members (from `generate "
@@ -1121,7 +1122,7 @@ def generate_feedstock_health(
 )
 @click.option(
     "--feedstock-health-file",
-    type=click.Path(dir_okay=False, path_type=Path),
+    type=DataPath(dir_okay=False, path_type=Path),
     default=Path("feedstock-health.json"),
     show_default=True,
     help="Path to feedstock health data (as produced by `generate feedstock-health`). Skipped "
@@ -1130,7 +1131,7 @@ def generate_feedstock_health(
 )
 @click.option(
     "--package-about-file",
-    type=click.Path(dir_okay=False, path_type=Path),
+    type=DataPath(dir_okay=False, path_type=Path),
     default=Path("package-about.json"),
     show_default=True,
     help="Path to per-package about.json metadata (as produced by `fetch package-about`). Skipped "
@@ -1139,7 +1140,7 @@ def generate_feedstock_health(
 )
 @click.option(
     "--maintainer-history-file",
-    type=click.Path(dir_okay=False, path_type=Path),
+    type=DataPath(dir_okay=False, path_type=Path),
     default=Path("maintainer-history.json"),
     show_default=True,
     help="Path to the monthly maintainer-count time series (as produced by `generate "
@@ -1148,7 +1149,7 @@ def generate_feedstock_health(
 )
 @click.option(
     "--feedstock-count-history-file",
-    type=click.Path(dir_okay=False, path_type=Path),
+    type=DataPath(dir_okay=False, path_type=Path),
     default=Path("feedstock-count-history.json"),
     show_default=True,
     help="Path to the monthly feedstock-count time series (as produced by `generate "
@@ -1157,7 +1158,7 @@ def generate_feedstock_health(
 )
 @click.option(
     "--maintainer-countries-file",
-    type=click.Path(dir_okay=False, path_type=Path),
+    type=DataPath(dir_okay=False, path_type=Path),
     default=Path("maintainer-countries.json"),
     show_default=True,
     help="Path to the maintainer country tally (as produced by `generate "
@@ -1166,7 +1167,7 @@ def generate_feedstock_health(
 )
 @click.option(
     "--open-prs-file",
-    type=click.Path(dir_okay=False, path_type=Path),
+    type=DataPath(dir_okay=False, path_type=Path),
     default=Path("open-prs.json"),
     show_default=True,
     help="Path to the open pull request snapshot (as produced by `fetch open-prs`). Skipped with "
@@ -1175,7 +1176,7 @@ def generate_feedstock_health(
 )
 @click.option(
     "--main-ci-file",
-    type=click.Path(dir_okay=False, path_type=Path),
+    type=DataPath(dir_okay=False, path_type=Path),
     default=Path("main-ci.json"),
     show_default=True,
     help="Path to the default-branch CI snapshot (as produced by `fetch main-ci`). Skipped with "
