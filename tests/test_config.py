@@ -152,9 +152,11 @@ def test_template_is_valid_including_its_commented_examples(tmp_path):
     examples = "\n".join(
         line.removeprefix("# ")
         for line in CONFIG_TEMPLATE.splitlines()
-        if re.match(r"# (\[commands\.|[a-z-]+ = )", line)
+        if re.match(r"# (\[commands\.|\[pipeline|[a-z_-]+ = )", line)
     )
+    assert "[pipeline.steps.fetch-feedstock-health-signals]" in examples
     default_map = _default_map(tmp_path, examples)
+    assert default_map["run"] == {"skip": ["prs"], "keep_going": True}
     assert default_map["fetch"]["maintainer-info"]["concurrency"] == 25
     assert default_map["generate"]["feedstock-tiers"]["top_downloads_fraction"] == 0.10
 

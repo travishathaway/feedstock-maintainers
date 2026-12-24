@@ -97,7 +97,9 @@ jobs:
 
       - name: Extract archive
         run: |
-          tar -xzf "${{ env.ARCHIVE_NAME }}"
+          # Into data/, where fsm.toml's [data] dir points every command (and site-data) at.
+          mkdir -p data
+          tar -xzf "${{ env.ARCHIVE_NAME }}" -C data
 
       - name: Generate site data
         run: |

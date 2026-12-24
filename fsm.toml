@@ -1,0 +1,33 @@
+# fsm.toml -- configuration for `fsm` (feedstock-maintainers).
+#
+# Where a value comes from, highest first: a command-line flag, an environment variable, this
+# file, the command's built-in default. Relative paths are relative to this file's directory.
+# Never put tokens here: set GITHUB_TOKEN (and TEAM_READ_TOKEN) in the environment instead.
+# Check this file with `fsm config validate`; see what is in effect with `fsm config show`.
+
+[data]
+# Every data file and cache (maintainers.json, recipe_cache/, repodata_cache/, ...) lives here.
+# CI archives this folder between runs (see .github/workflows/update.yml).
+dir = "data"
+
+# Where `fsm generate site-data` writes the web app's data.
+site_output_dir = "web/static/data"
+
+[repodata]
+# conda-forge platforms downloaded by `generate package-graph`, `generate
+# transitive-dependencies` and `fetch package-about`.
+platforms = ["noarch", "linux-64", "osx-arm64", "win-64"]
+
+# Defaults for `fsm run` (see `fsm run --help`), e.g. `skip = ["prs"]` or `keep_going = true`.
+[pipeline]
+
+# Options passed to one step by `fsm run` (see `fsm steps` for the names), e.g.:
+#
+# [pipeline.steps.fetch-feedstock-health-signals]
+# limit = 600        # health signals collected per incremental run
+
+# Defaults for individual commands, also honoured by `fsm run` (see `fsm <group> <command>
+# --help`), e.g.:
+#
+# [commands.fetch.maintainer-info]
+# concurrency = 25

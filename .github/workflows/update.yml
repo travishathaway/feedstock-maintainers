@@ -118,168 +118,43 @@ jobs:
 
       - name: Extract archive
         run: |
-          tar -xzf "${{ env.ARCHIVE_NAME }}"
+          # Every data file lives in data/ (see [data] in fsm.toml). Archives from before the move
+          # hold the same flat file names, so they extract into data/ unchanged.
+          mkdir -p data
+          tar -xzf "${{ env.ARCHIVE_NAME }}" -C data
 
-      - name: Update recipes
+      - name: Collect and process data
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Optional: a token that can read the conda-forge org's teams (the default
-          # GITHUB_TOKEN is repo-scoped and usually can't). Used only for `fetch team-members`.
+          # GITHUB_TOKEN is repo-scoped and usually can't). `fsm run` uses it only for
+          # `fetch team-members`; without it, teams count no members and the run never fails.
           TEAM_READ_TOKEN: ${{ secrets.TEAM_READ_TOKEN }}
           SINCE: ${{ needs.find-source.outputs.since }}
-        run: |
-          if [ -n "$SINCE" ]; then
-            pixi run fsm fetch feedstocks --since "$SINCE"
-          else
-            pixi run fsm fetch feedstocks
-          fi
-
-          pixi run fsm generate maintainers
-          pixi run fsm fetch maintainer-info --maintainers-file maintainers.json
-          pixi run fsm generate maintainer-countries
-          pixi run fsm generate maintainer-graph --output maintainer-graph.json
-          # Count the people behind team handles (conda-forge/r, ...). Needs a token that can read
-          # the org's teams; without one, teams count no members and the run never fails.
-          # PRIVACY: team membership must never be cached or published. team-members.json is
-          # reduced to per-feedstock head counts and deleted straight away, so it can never end
-          # up in the archive/artifact below.
-          rm -f team-members.json
-          GITHUB_TOKEN="${TEAM_READ_TOKEN:-$GITHUB_TOKEN}" pixi run fsm fetch team-members
-          pixi run fsm generate listed-maintainer-counts
-          rm -f team-members.json
-          pixi run fsm generate package-maintainers
-          pixi run fsm generate package-graph -p noarch -p linux-64 -p osx-arm64 -p win-64 --output package-graph.json
-          pixi run fsm generate transitive-dependencies -p noarch -p linux-64 -p osx-arm64 -p win-64 --output transitive-dependencies.json
-
-      - name: Fetch package download stats
-        run: |
-          pixi run fsm fetch package-downloads
-
-      - name: Fetch package about metadata
-        run: |
-          pixi run fsm fetch package-about --package-maintainers-file package-maintainers.json
-
-      - name: Update feedstock activity tier
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SINCE: ${{ needs.find-source.outputs.since }}
           ROUTINE: ${{ inputs.routine }}
           FORCE: ${{ inputs.force }}
         run: |
-          pixi run fsm generate feedstock-tiers \
-            --package-names-file package-names.json \
-            --package-downloads-file package-downloads.json \
-            --transitive-dependencies-file transitive-dependencies.json \
-            --output feedstock-tiers.json
-
-          # Only ever an incremental fetch here (tier members changed since the last run) -- a
-          # full top-tier fetch is expensive enough (unlike fetch-feedstocks' cold-start fetch)
-          # that it's kept out of this 3-hourly job entirely, same rationale as the full
-          # maintainer-info refresh in NOTES.md. On a cold start (no $SINCE -- no prior artifact)
-          # this step is skipped and feedstock-activity.json simply isn't produced until either a
-          # manual `fsm fetch feedstock-activity` run (no --since) seeds
-          # feedstock-activity-raw.json, or the next run's incremental fetch starts accumulating
-          # history on its own -- every downstream consumer already treats missing activity data
-          # as "not collected yet", not an error.
-          if [ "$ROUTINE" = "feedstock-activity" ]; then
-            # Cold start (manual, see cold-start.yml): no --since, so every top-tier feedstock that
-            # was never fetched (or is stale) is collected, not just recently-changed ones.
-            FORCE_FLAG=""; [ "$FORCE" = "true" ] && FORCE_FLAG="--force"
-            pixi run fsm fetch feedstock-activity \
-              --tiers-file feedstock-tiers.json --tier top $FORCE_FLAG \
-              --output feedstock-activity-raw.json
-          elif [ -n "$SINCE" ]; then
-            pixi run fsm fetch feedstock-activity \
-              --tiers-file feedstock-tiers.json --tier top --since "$SINCE" \
-              --output feedstock-activity-raw.json
+          # One command runs every step, serially, in order (`pixi run fsm steps` lists them):
+          # recipes -> maintainers -> packages -> feedstock health -> open PRs/CI -> history.
+          # Without a --since (no prior artifact) the two expensive top-tier collectors are
+          # skipped; cold-start.yml passes a ROUTINE to collect one of them in full. A FORCE only
+          # applies to that routine's fetch. The open-PR and CI snapshots only warn on failure
+          # and keep their previous file. PRIVACY: team-members.json is deleted by `fsm run` as
+          # soon as it has been counted.
+          ARGS=(--since "${SINCE:-none}")
+          if [ -n "$ROUTINE" ]; then
+            ARGS+=(--full "$ROUTINE")
+            if [ "$FORCE" = "true" ]; then ARGS+=(--force-step "fetch-$ROUTINE"); fi
           fi
-
-          # Guarantee this exists before it's tarred up below, even on a true cold start (no
-          # prior artifact, so the fetch above was skipped and nothing has ever written it).
-          [ -f feedstock-activity-raw.json ] || echo '{}' > feedstock-activity-raw.json
-
-          pixi run fsm generate feedstock-activity \
-            --raw-file feedstock-activity-raw.json \
-            --maintainers-file maintainers.json \
-            --output feedstock-activity.json
-
-      - name: Update feedstock health
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SINCE: ${{ needs.find-source.outputs.since }}
-          ROUTINE: ${{ inputs.routine }}
-          FORCE: ${{ inputs.force }}
-        run: |
-          # Capped per run (--limit): feedstocks never fetched or older than --staleness-days
-          # are picked up gradually across runs rather than in one large burst, so a cold start
-          # fills in over a few 3-hourly runs. Like the activity fetch above, skipped on a true
-          # cold start (no prior artifact) and every consumer treats missing health data as
-          # "not collected yet", not an error.
-          if [ "$ROUTINE" = "feedstock-health-signals" ]; then
-            # Cold start (manual, see cold-start.yml): no --since and no --limit, so every
-            # top-tier feedstock that was never fetched (or is stale) is collected in this run.
-            FORCE_FLAG=""; [ "$FORCE" = "true" ] && FORCE_FLAG="--force"
-            pixi run fsm fetch feedstock-health-signals \
-              --tiers-file feedstock-tiers.json --tier top $FORCE_FLAG \
-              --output feedstock-health-signals-raw.json
-          elif [ -n "$SINCE" ]; then
-            pixi run fsm fetch feedstock-health-signals \
-              --tiers-file feedstock-tiers.json --tier top --since "$SINCE" --limit 600 \
-              --output feedstock-health-signals-raw.json
-          fi
-
-          [ -f feedstock-health-signals-raw.json ] || echo '{}' > feedstock-health-signals-raw.json
-
-          pixi run fsm generate feedstock-health \
-            --signals-file feedstock-health-signals-raw.json \
-            --maintainers-file maintainers.json \
-            --activity-raw-file feedstock-activity-raw.json \
-            --activity-file feedstock-activity.json \
-            --package-names-file package-names.json \
-            --transitive-dependencies-file transitive-dependencies.json \
-            --output feedstock-health.json
-
-      - name: Snapshot open pull requests
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          # A full org-wide sweep (~1k small search requests), replaced wholesale every run so
-          # merged/closed PRs drop out. A failed sweep must not fail the whole update: the
-          # previous snapshot (from the archive) is kept and only goes a little stale.
-          pixi run fsm fetch open-prs --output open-prs.json \
-            || echo "::warning::open PR sweep failed; keeping the previous open-prs.json"
-          [ -f open-prs.json ] || echo '{}' > open-prs.json
-
-      - name: Snapshot default-branch CI status
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          # The head commit's CI state for every feedstock (~1k batched GraphQL requests, one
-          # point each), replaced wholesale every run. Like the open PR sweep, a failure keeps the
-          # previous snapshot from the archive rather than failing the whole update.
-          pixi run fsm fetch main-ci --output main-ci.json \
-            || echo "::warning::default-branch CI sweep failed; keeping the previous main-ci.json"
-          [ -f main-ci.json ] || echo '{}' > main-ci.json
-
-      - name: Update maintainer + feedstock count history (monthly)
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          pixi run fsm generate maintainer-history-append \
-            --maintainers-file maintainers.json \
-            --history-file maintainer-history.json
-
-          pixi run fsm fetch feedstock-count-history-backfill
-
-          pixi run fsm generate feedstock-count-append \
-            --maintainers-file maintainers.json \
-            --history-file feedstock-count-history.json
+          pixi run fsm run "${ARGS[@]}"
 
       - name: Recompile archive
         run: |
           # PRIVACY guard: never archive (or publish) team membership.
-          if [ -e team-members.json ]; then echo "team-members.json must not be archived" >&2; exit 1; fi
-          tar -czf "${{ env.ARCHIVE_NAME }}" \
+          if [ -e data/team-members.json ]; then echo "team-members.json must not be archived" >&2; exit 1; fi
+          # An explicit list: data/ also holds caches (repodata_cache/) that must not be archived.
+          tar -czf "${{ env.ARCHIVE_NAME }}" -C data \
+            .fsm-pipeline-state.json \
             recipe_cache \
             maintainers.json \
             maintainers-not-found.json \

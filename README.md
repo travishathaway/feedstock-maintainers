@@ -102,17 +102,21 @@ export GITHUB_TOKEN='ghp_...'
 
 `feedstock-maintainers` and `fsm` are equivalent entrypoints (`fsm` is just shorter to type).
 
-The commands depend on each other's output files, so the order matters. See
-[`docs/bootstrapping.md`](docs/bootstrapping.md) for the full sequence, and
-[`scripts/bootstrap.sh`](scripts/bootstrap.sh) to run all of it from scratch:
+The commands depend on each other's output files, so the order matters. `fsm run` runs all of
+them in the right order, one at a time, with every data file in `data/` (set in
+[`fsm.toml`](fsm.toml)):
 
 ```sh
 pixi install
 export GITHUB_TOKEN='ghp_...'
-scripts/bootstrap.sh --help
+pixi run fsm run --dry-run    # the plan and each step's command; runs nothing
+pixi run fsm run              # collect and process everything that changed since the last run
+pixi run fsm status           # what is in data/, and how each step last went
 ```
 
-Every command has `--help` for its options (e.g. `fsm generate maintainers --help`).
+From nothing, [`scripts/bootstrap.sh`](scripts/bootstrap.sh) runs everything in full. See
+[`docs/bootstrapping.md`](docs/bootstrapping.md) for the options, the configuration file and the
+individual commands. Every command has `--help` for its options (e.g. `fsm run --help`).
 
 Run the Python test suite and the linters with:
 
@@ -127,8 +131,8 @@ The web app and its tests need the JSON data that `generate site-data` produces.
 to collect its inputs yourself: every `update.yml` run uploads them all (recipe cache,
 maintainers, graphs, download stats, health, ...) as one `recipe_cache.tar.gz` in its
 `recipe-cache` artifact, the same archive `pages.yml` deploys the site from. `fetch site-data`
-downloads the newest one and extracts it into the repository root, and `generate site-data`
-then builds `web/static/data/` from it. One task does both:
+downloads the newest one and extracts it into `data/`, and `generate site-data` then builds
+`web/static/data/` from it. One task does both:
 
 ```sh
 pixi run site-data
@@ -137,7 +141,7 @@ pixi run site-data
 Or step by step:
 
 ```sh
-pixi run fetch-site-data       # download + extract the latest artifact into the repository root
+pixi run fetch-site-data       # download + extract the latest artifact into data/
 pixi run generate-site-data    # build web/static/data/ from it
 ```
 
