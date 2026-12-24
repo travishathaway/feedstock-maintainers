@@ -44,7 +44,7 @@ from ..package_downloads import (
     trailing_months,
 )
 from ..repodata import RepodataFetchError
-from ._shared import _atomic_write, _load_json_if_exists, _run_fetch_repodata
+from ._shared import DataPath, _atomic_write, _load_json_if_exists, _run_fetch_repodata
 
 _DEFAULT_RATE_LIMIT_NO_TOKEN = 0.5
 _DEFAULT_RATE_LIMIT_WITH_TOKEN = 1.2
@@ -277,7 +277,7 @@ def fetch() -> None:
 @fetch.command("feedstocks")
 @click.option(
     "--cache-dir",
-    type=click.Path(path_type=Path, file_okay=False),
+    type=DataPath(path_type=Path, file_okay=False),
     default=Path("recipe_cache"),
     show_default=True,
     help="Directory to cache raw recipe files in.",
@@ -434,7 +434,7 @@ def fetch_feedstocks(
 @fetch.command("maintainer-info")
 @click.option(
     "--maintainers-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("maintainers.json"),
     show_default=True,
     help="Path to the maintainers JSON file (as produced by `generate maintainers`).",
@@ -442,14 +442,14 @@ def fetch_feedstocks(
 @click.option(
     "--output",
     "-o",
-    type=click.Path(path_type=Path, dir_okay=False),
+    type=DataPath(path_type=Path, dir_okay=False),
     default=Path("maintainer-info.json"),
     show_default=True,
     help="Path to write per-maintainer GitHub user info.",
 )
 @click.option(
     "--not-found-output",
-    type=click.Path(path_type=Path, dir_okay=False),
+    type=DataPath(path_type=Path, dir_okay=False),
     default=Path("maintainers-not-found.json"),
     show_default=True,
     help="Path to write {username: reason} for usernames that couldn't be resolved (404s and "
@@ -618,7 +618,7 @@ def fetch_maintainer_info(
 )
 @click.option(
     "--state-file",
-    type=click.Path(path_type=Path, dir_okay=False),
+    type=DataPath(path_type=Path, dir_okay=False),
     default=Path("maintainer_history_state.json"),
     show_default=True,
     help="Checkpoint file: the last snapshot built plus the full per-feedstock maintainer state "
@@ -627,7 +627,7 @@ def fetch_maintainer_info(
 @click.option(
     "--output",
     "-o",
-    type=click.Path(path_type=Path, dir_okay=False),
+    type=DataPath(path_type=Path, dir_okay=False),
     default=Path("maintainer-history.json"),
     show_default=True,
     help="Path to write the monthly unique-maintainer-count time series.",
@@ -741,7 +741,7 @@ def fetch_maintainer_history_backfill(
 @click.option(
     "--output",
     "-o",
-    type=click.Path(path_type=Path, dir_okay=False),
+    type=DataPath(path_type=Path, dir_okay=False),
     default=Path("feedstock-count-history.json"),
     show_default=True,
     help="Path to the monthly feedstock-count time series to write/resume.",
@@ -820,7 +820,7 @@ def fetch_feedstock_count_history_backfill(
 @click.option(
     "--output",
     "-o",
-    type=click.Path(path_type=Path, dir_okay=False),
+    type=DataPath(path_type=Path, dir_okay=False),
     default=Path("package-downloads.json"),
     show_default=True,
     help='Path to write {package_name: {"YYYY-MM": total_downloads}}.',
@@ -897,7 +897,7 @@ def fetch_package_downloads(
 @fetch.command("package-about")
 @click.option(
     "--package-maintainers-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("package-maintainers.json"),
     show_default=True,
     help="Path to the package -> maintainers JSON file (as produced by `generate "
@@ -918,7 +918,7 @@ def fetch_package_downloads(
 @click.option(
     "--output",
     "-o",
-    type=click.Path(path_type=Path, dir_okay=False),
+    type=DataPath(path_type=Path, dir_okay=False),
     default=Path("package-about.json"),
     show_default=True,
     help="Path to write per-package about.json metadata (also doubles as the incremental-fetch "
@@ -958,8 +958,8 @@ def fetch_package_downloads(
     "--no-repodata-cache",
     is_flag=True,
     default=False,
-    help="Always re-download repodata instead of reusing ./repodata_cache (entries younger than "
-    "an hour are reused as-is; older ones are revalidated by ETag).",
+    help="Always re-download repodata instead of reusing repodata_cache/ in the data folder "
+    "(entries younger than an hour are reused as-is; older ones are revalidated by ETag).",
 )
 def fetch_package_about_cmd(
     package_maintainers_file: Path,
@@ -1017,7 +1017,7 @@ def fetch_package_about_cmd(
 @fetch.command("feedstock-activity")
 @click.option(
     "--tiers-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("feedstock-tiers.json"),
     show_default=True,
     help="Path to the feedstock tiers JSON file (as produced by `generate feedstock-tiers`).",
@@ -1033,7 +1033,7 @@ def fetch_package_about_cmd(
 @click.option(
     "--output",
     "-o",
-    type=click.Path(path_type=Path, dir_okay=False),
+    type=DataPath(path_type=Path, dir_okay=False),
     default=Path("feedstock-activity-raw.json"),
     show_default=True,
     help="Path to the raw per-feedstock activity events file to update/create.",
@@ -1224,7 +1224,7 @@ def fetch_feedstock_activity(
 @fetch.command("feedstock-health-signals")
 @click.option(
     "--tiers-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("feedstock-tiers.json"),
     show_default=True,
     help="Path to the feedstock tiers JSON file (as produced by `generate feedstock-tiers`).",
@@ -1240,7 +1240,7 @@ def fetch_feedstock_activity(
 @click.option(
     "--output",
     "-o",
-    type=click.Path(path_type=Path, dir_okay=False),
+    type=DataPath(path_type=Path, dir_okay=False),
     default=Path("feedstock-health-signals-raw.json"),
     show_default=True,
     help="Path to the raw per-feedstock health signals file to update/create.",
@@ -1376,7 +1376,7 @@ def fetch_feedstock_health_signals(
 @click.option(
     "--output",
     "-o",
-    type=click.Path(path_type=Path, dir_okay=False),
+    type=DataPath(path_type=Path, dir_okay=False),
     default=Path("open-prs.json"),
     show_default=True,
     help="Path to write the open pull request snapshot to (replaced, not merged).",
@@ -1481,7 +1481,7 @@ def fetch_open_prs(
 @fetch.command("main-ci")
 @click.option(
     "--maintainers-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("maintainers.json"),
     show_default=True,
     help="Path to the maintainers JSON file (as produced by `generate maintainers`); its keys "
@@ -1490,7 +1490,7 @@ def fetch_open_prs(
 @click.option(
     "--output",
     "-o",
-    type=click.Path(path_type=Path, dir_okay=False),
+    type=DataPath(path_type=Path, dir_okay=False),
     default=Path("main-ci.json"),
     show_default=True,
     help="Path to write the default-branch CI snapshot to (replaced, not merged).",
@@ -1611,7 +1611,7 @@ def fetch_main_ci(
 @fetch.command("team-members")
 @click.option(
     "--maintainers-file",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=DataPath(exists=True, dir_okay=False, path_type=Path),
     default=Path("maintainers.json"),
     show_default=True,
     help="Path to the maintainers JSON file (as produced by `generate maintainers`).",
@@ -1619,7 +1619,7 @@ def fetch_main_ci(
 @click.option(
     "--output",
     "-o",
-    type=click.Path(path_type=Path, dir_okay=False),
+    type=DataPath(path_type=Path, dir_okay=False),
     default=Path("team-members.json"),
     show_default=True,
     help="Path to write the {team handle: [member login, ...]} JSON file. Teams that can't be "
@@ -1713,11 +1713,12 @@ def fetch_team_members(
 )
 @click.option(
     "--dest",
-    type=click.Path(path_type=Path, file_okay=False),
+    type=DataPath(path_type=Path, file_okay=False),
     default=Path("."),
     show_default=True,
-    help="Directory to extract the archive into (the repository root, where `generate "
-    "site-data` looks for its inputs by default).",
+    help="Directory to extract the archive into: the data folder when one is set (`fsm "
+    "--data-dir`, FSM_DATA_DIR or fsm.toml), else the current directory -- where `generate "
+    "site-data` looks for its inputs by default.",
 )
 def fetch_site_data(repo: str | None, token: str | None, dest: Path) -> None:
     """Download the inputs for `generate site-data` from the latest `update.yml` run.
