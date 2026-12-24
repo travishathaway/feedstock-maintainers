@@ -8,6 +8,7 @@ import rich_click as click
 from click.core import ParameterSource
 
 from .. import config as fsm_config
+from ..pipeline import step_overrides
 
 # Imported as modules, not `from .fetch import fetch`, so that
 # `feedstock_maintainers.cli.fetch`/`.generate` keep referring to the submodules (which
@@ -16,6 +17,7 @@ from .. import config as fsm_config
 from . import config as _config
 from . import fetch as _fetch
 from . import generate as _generate
+from . import run as _run
 from ._shared import CONFIG_META, DATA_DIR_META, DATA_DIR_SOURCE_META
 
 
@@ -56,6 +58,7 @@ def main(
     try:
         config = fsm_config.load_config(config_path)
         default_map = fsm_config.build_default_map(config, main)
+        step_overrides(config, main)  # [pipeline.steps.*]: checked now, used by `fsm run`
     except fsm_config.ConfigError as exc:
         raise click.ClickException(str(exc)) from exc
     ctx.default_map = fsm_config.merge_default_maps(ctx.default_map, default_map)
@@ -71,14 +74,18 @@ def main(
     ctx.meta[DATA_DIR_META] = data_dir
     ctx.meta[DATA_DIR_SOURCE_META] = source
 
-    # Commands write straight into the data folder, so make sure it is there. `fsm config ...`
-    # only reports on it and `--help` shouldn't touch the disk.
-    if data_dir is not None and ctx.invoked_subcommand != "config" and not ctx.resilient_parsing:
+    # Commands write straight into the data folder, so make sure it is there. The reporting
+    # commands only look at it, and `--help` shouldn't touch the disk.
+    reporting = ctx.invoked_subcommand in ("config", "status", "steps")
+    if data_dir is not None and not reporting and not ctx.resilient_parsing:
         data_dir.mkdir(parents=True, exist_ok=True)
 
 
 main.add_command(_fetch.fetch)
 main.add_command(_generate.generate)
+main.add_command(_run.run)
+main.add_command(_run.status)
+main.add_command(_run.steps_cmd)
 main.add_command(_config.config_group)
 
 

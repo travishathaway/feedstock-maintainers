@@ -30,6 +30,8 @@ DATA_DIR_ENV = "FSM_DATA_DIR"
 _SECTIONS: dict[str, frozenset[str]] = {
     "data": frozenset({"dir", "site_output_dir"}),
     "repodata": frozenset({"platforms"}),
+    # Defaults for `fsm run` (checked against its options), plus [pipeline.steps.<step>].
+    "pipeline": frozenset(),
     "commands": frozenset(),  # checked against the click command tree instead
 }
 _SECRET_OPTIONS = frozenset({"token"})
@@ -49,6 +51,10 @@ class Config:
     platforms: tuple[str, ...] | None = None
     # group -> command -> option -> value, keys exactly as written in the file.
     commands: Mapping[str, Mapping[str, Mapping[str, Any]]] = field(default_factory=dict)
+    # [pipeline] without `steps`: defaults for `fsm run`'s own options.
+    pipeline: Mapping[str, Any] = field(default_factory=dict)
+    # [pipeline.steps.<step>]: option -> value, passed to that step's command by `fsm run`.
+    pipeline_steps: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
 
 
 def find_config(start: Path) -> Path | None:
@@ -113,12 +119,24 @@ def load_config(path: Path | None) -> Config:
                     f"[commands.{group}.{name}]"
                 )
 
+    pipeline = dict(raw.get("pipeline", {}))
+    pipeline_steps = pipeline.pop("steps", {})
+    if not isinstance(pipeline_steps, dict) or not all(
+        isinstance(options, dict) for options in pipeline_steps.values()
+    ):
+        raise ConfigError(
+            f"{where('pipeline')}: `steps` must hold one table per step, like "
+            "[pipeline.steps.fetch-feedstock-health-signals]"
+        )
+
     return Config(
         path=path,
         data_dir=_path_setting(data, "dir", base, where("data")),
         site_output_dir=_path_setting(data, "site_output_dir", base, where("data")),
         platforms=tuple(platforms) if platforms is not None else None,
         commands=commands,
+        pipeline=pipeline,
+        pipeline_steps=pipeline_steps,
     )
 
 
@@ -172,23 +190,50 @@ def build_default_map(config: Config, root: click.Group) -> dict[str, Any]:
                     f"{where}: [commands.{group_name}.{command_name}]: no such command "
                     f"(run `fsm {group_name} --help` for the list)"
                 )
-            lookup = _option_lookup(command)
-            for key, value in options.items():
-                section = f"[commands.{group_name}.{command_name}]"
-                param = lookup.get(_normalise(key))
-                if param is None:
-                    raise ConfigError(
-                        f"{where}: {section}: `{command_name}` has no option {key!r} "
-                        f"(run `fsm {group_name} {command_name} --help`)"
-                    )
-                if param.name in _SECRET_OPTIONS:
-                    raise ConfigError(
-                        f"{where}: {section}: tokens must not be stored in fsm.toml; set the "
-                        "GITHUB_TOKEN environment variable instead"
-                    )
-                value = _check_value(param, value, base, f"{where}: {section}: {key}")
-                command_defaults(group_name, command_name)[param.name or key] = value
+            command_defaults(group_name, command_name).update(
+                check_command_options(
+                    command,
+                    options,
+                    base,
+                    f"{where}: [commands.{group_name}.{command_name}]",
+                    f"fsm {group_name} {command_name}",
+                )
+            )
+
+    run = root.commands.get("run")
+    if config.pipeline and run is not None and not isinstance(run, click.Group):
+        default_map.setdefault("run", {}).update(
+            check_command_options(run, config.pipeline, base, f"{where}: [pipeline]", "fsm run")
+        )
     return default_map
+
+
+def check_command_options(
+    command: click.Command,
+    options: Mapping[str, Any],
+    base: Path,
+    where: str,
+    usage: str,
+) -> dict[str, Any]:
+    """Check `options` (as written in fsm.toml) against `command`; return {param name: value}.
+
+    Keys may be the long option (`rate-limit` or `rate_limit`) or the parameter name. Path
+    values are made absolute against `base`; other values are converted the way click would
+    convert them from the command line, so a bad value is reported with its file and key.
+    """
+    lookup = _option_lookup(command)
+    checked: dict[str, Any] = {}
+    for key, value in options.items():
+        param = lookup.get(_normalise(key))
+        if param is None or param.name is None:
+            raise ConfigError(f"{where}: `{usage}` has no option {key!r} (see `{usage} --help`)")
+        if param.name in _SECRET_OPTIONS:
+            raise ConfigError(
+                f"{where}: tokens must not be stored in fsm.toml; set the GITHUB_TOKEN "
+                "environment variable instead"
+            )
+        checked[param.name] = _check_value(param, value, base, f"{where}: {key}")
+    return checked
 
 
 def merge_default_maps(base: Mapping[str, Any] | None, extra: Mapping[str, Any]) -> dict[str, Any]:
@@ -279,6 +324,16 @@ site_output_dir = "web/static/data"
 # conda-forge platforms downloaded by `generate package-graph`, `generate
 # transitive-dependencies` and `fetch package-about` (the default for their --platform).
 platforms = ["noarch", "linux-64", "osx-arm64", "win-64"]
+
+# Defaults for `fsm run` (see `fsm run --help`), and options `fsm run` passes to one step
+# (step names: `fsm steps`). For example:
+#
+# [pipeline]
+# skip = ["prs"]
+# keep_going = true
+#
+# [pipeline.steps.fetch-feedstock-health-signals]
+# limit = 600
 
 # Defaults for individual commands: [commands.<group>.<command>], keys are the command's long
 # options without the leading dashes (see `fsm <group> <command> --help`). For example:

@@ -78,8 +78,12 @@ generate-package-maintainers = "feedstock-maintainers generate package-maintaine
 generate-maintainer-coverage = "feedstock-maintainers generate maintainer-coverage"
 fetch-site-data = "feedstock-maintainers fetch site-data"
 generate-site-data = "feedstock-maintainers generate site-data"
-# Download the latest update.yml artifact, then build web/static/data/ from it.
+# Download the latest update.yml artifact into data/, then build web/static/data/ from it.
 site-data = { cmd = "feedstock-maintainers generate site-data", depends-on = ["fetch-site-data"] }
+# Collect and process all the data into data/, every step in order (`pixi run pipeline --help`).
+pipeline = "feedstock-maintainers run"
+# What is in data/, which step makes each file, and how each step last went.
+data-status = "feedstock-maintainers status"
 
 [tool.pixi.feature.dev.tasks]
 test = "pytest"
